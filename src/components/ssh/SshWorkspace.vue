@@ -15,9 +15,8 @@ import {
 import { computed, defineAsyncComponent, nextTick, onMounted, ref } from "vue";
 import { useI18n } from "vue-i18n";
 import { toast } from "vue-sonner";
-import SshFilePanel from "@/components/tools/network/SshFilePanel.vue";
-import SshSessionDialog from "@/components/tools/network/SshSessionDialog.vue";
-import ToolPanelFrame from "@/components/tools/ToolPanelFrame.vue";
+import SshFilePanel from "@/components/ssh/SshFilePanel.vue";
+import SshSessionDialog from "@/components/ssh/SshSessionDialog.vue";
 import { Button } from "@/components/ui/button";
 import { isDemoMode } from "@/lib/ipc";
 import { toolErrorText } from "@/lib/tool-error";
@@ -25,9 +24,7 @@ import { useSshStore } from "@/stores/ssh";
 import { useToolboxStore } from "@/stores/toolbox";
 import type { SshSessionStatus } from "@/types/tools";
 
-const SshTerminal = defineAsyncComponent(
-  () => import("@/components/tools/network/SshTerminal.vue"),
-);
+const SshTerminal = defineAsyncComponent(() => import("@/components/ssh/SshTerminal.vue"));
 
 interface TerminalApi {
   clear(): void;
@@ -209,14 +206,10 @@ onMounted(async () => {
 </script>
 
 <template>
-  <ToolPanelFrame
-    :title="t('networkTools.tools.ssh.title')"
-    :description="t('networkTools.tools.ssh.description')"
-    :icon="Terminal"
-  >
-    <div class="mx-auto flex h-full min-h-[620px] max-w-[1560px] gap-3">
+  <div class="flex min-h-0 min-w-0 flex-1 gap-3 p-3">
+    <div class="flex min-h-0 min-w-0 flex-1 gap-3">
       <aside
-        class="flex w-[220px] shrink-0 flex-col rounded-xl border border-hairline bg-well-soft"
+        class="flex w-[240px] shrink-0 flex-col rounded-xl border border-hairline bg-well-soft"
       >
         <div class="flex items-center justify-between border-b border-hairline px-3 py-2">
           <span class="text-[11px] font-medium">{{ t("networkTools.ssh.sessions") }}</span>
@@ -486,5 +479,5 @@ onMounted(async () => {
       :profile-id="editProfileId"
       @connect="connectProfile"
     />
-  </ToolPanelFrame>
+  </div>
 </template>

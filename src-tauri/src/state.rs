@@ -12,4 +12,5 @@ pub struct AppState {
     pub fileserver: Arc<crate::tools::FileServerManager>,
     pub mqtt: Arc<crate::tools::MqttManager>,
     pub ssh: Arc<crate::tools::SshSessionManager>,
+    pub database: Arc<crate::tools::DatabaseManager>,
 }

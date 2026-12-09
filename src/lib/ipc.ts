@@ -21,6 +21,15 @@ import type {
   WorkspaceSnapshot,
 } from "@/types/models";
 import type {
+  DbConnectInput,
+  DbConnectionState,
+  DbDatabase,
+  DbQueryInput,
+  DbQueryResult,
+  DbTable,
+  DbTableDataInput,
+} from "@/types/database";
+import type {
   ArpCapabilities,
   ArpScanInput,
   ArpScanResult,
@@ -204,6 +213,17 @@ function createTauriBridge(): IpcApi {
     toolSshMcpTools: () => invoke<McpToolDescriptor[]>("tool_ssh_mcp_tools"),
     toolSshMcpCall: (name: string, args: Record<string, unknown>) =>
       invoke<unknown>("tool_ssh_mcp_call", { request: { name, arguments: args } }),
+    toolDbConnect: (input: DbConnectInput) =>
+      invoke<DbConnectionState>("tool_db_connect", { input }),
+    toolDbList: () => invoke<DbConnectionState[]>("tool_db_list"),
+    toolDbDisconnect: (sessionId: string) => invoke<boolean>("tool_db_disconnect", { sessionId }),
+    toolDbDatabases: (sessionId: string) =>
+      invoke<DbDatabase[]>("tool_db_databases", { sessionId }),
+    toolDbTables: (sessionId: string, database?: string) =>
+      invoke<DbTable[]>("tool_db_tables", { sessionId, database: database || null }),
+    toolDbQuery: (input: DbQueryInput) => invoke<DbQueryResult>("tool_db_query", { input }),
+    toolDbTableData: (input: DbTableDataInput) =>
+      invoke<DbQueryResult>("tool_db_table_data", { input }),
     pickSavePath: async (suggestedName: string) => {
       const path = await save({ defaultPath: suggestedName });
       return typeof path === "string" ? path : null;

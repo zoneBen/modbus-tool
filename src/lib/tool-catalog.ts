@@ -9,7 +9,6 @@ export type NetworkToolId =
   | "fileserver"
   | "mqtt"
   | "publicip"
-  | "ssh"
   | "discovery"
   | "speedtest"
   | "ssl"
@@ -103,12 +102,6 @@ export const NETWORK_TOOLS: readonly ToolCatalogEntry<NetworkToolId>[] = [
     id: "publicip",
     labelKey: "networkTools.tools.publicip.title",
     descriptionKey: "networkTools.tools.publicip.description",
-    phase: 1,
-  },
-  {
-    id: "ssh",
-    labelKey: "networkTools.tools.ssh.title",
-    descriptionKey: "networkTools.tools.ssh.description",
     phase: 1,
   },
   {

@@ -6,15 +6,17 @@ use super::dns;
 use super::fs_rename;
 use super::http_client;
 use super::model::{
-    ArpCapabilitiesDto, ArpScanInput, ArpScanResultDto, ContinuousPingInput, DiscoveryInput,
-    DiscoveryResultDto, DnsQueryInput, DnsResultDto, FileServerStartInput, FileServerStatusDto,
-    FsListInput, FsListResultDto, HashInput, HttpRequestInput, HttpResponseDto, McpCallInput,
-    MqttBrokerInput, MqttPublishInput, MqttSubscribeInput, PingInput, PortListInput,
-    PortListResultDto, PublicIpDto, RenameInput, RenameResultDto, SearchInput, SnmpInput,
-    SnmpResultDto, SpeedTestInput, SpeedTestResultDto, SshConnectInput, SshDownloadInput, SshInput,
-    SshListResultDto, SshReadResultDto, SshResultDto, SshSessionStateDto, SshTransferInput,
-    SslCertInput, SslCertResultDto, TelnetResultDto, TelnetTestInput, TextConvertInput,
-    TextConvertResultDto, ToolErrorDto, ToolResult, TracerouteInput,
+    ArpCapabilitiesDto, ArpScanInput, ArpScanResultDto, ContinuousPingInput, DbConnectInput,
+    DbConnectionStateDto, DbDatabaseDto, DbQueryInput, DbQueryResultDto, DbTableDataInput,
+    DbTableDto, DiscoveryInput, DiscoveryResultDto, DnsQueryInput, DnsResultDto,
+    FileServerStartInput, FileServerStatusDto, FsListInput, FsListResultDto, HashInput,
+    HttpRequestInput, HttpResponseDto, McpCallInput, MqttBrokerInput, MqttPublishInput,
+    MqttSubscribeInput, PingInput, PortListInput, PortListResultDto, PublicIpDto, RenameInput,
+    RenameResultDto, SearchInput, SnmpInput, SnmpResultDto, SpeedTestInput, SpeedTestResultDto,
+    SshConnectInput, SshDownloadInput, SshInput, SshListResultDto, SshReadResultDto, SshResultDto,
+    SshSessionStateDto, SshTransferInput, SslCertInput, SslCertResultDto, TelnetResultDto,
+    TelnetTestInput, TextConvertInput, TextConvertResultDto, ToolErrorDto, ToolResult,
+    TracerouteInput,
 };
 use super::telnet;
 use super::{discovery, ports, public_ip, snmp, speedtest, ssh, ssh_mcp, ssl_cert, text_codec};
@@ -325,4 +327,58 @@ fn mcp_error(error: ToolErrorDto) -> serde_json::Value {
         }],
         "isError": true
     })
+}
+
+#[tauri::command]
+pub async fn tool_db_connect(
+    state: State<'_, AppState>,
+    input: DbConnectInput,
+) -> ToolResult<DbConnectionStateDto> {
+    state.database.connect(input).await
+}
+
+#[tauri::command]
+pub fn tool_db_list(state: State<'_, AppState>) -> Vec<DbConnectionStateDto> {
+    state.database.list()
+}
+
+#[tauri::command]
+pub async fn tool_db_disconnect(
+    state: State<'_, AppState>,
+    session_id: String,
+) -> ToolResult<bool> {
+    Ok(state.database.disconnect(&session_id).await)
+}
+
+#[tauri::command]
+pub async fn tool_db_databases(
+    state: State<'_, AppState>,
+    session_id: String,
+) -> ToolResult<Vec<DbDatabaseDto>> {
+    state.database.databases(&session_id).await
+}
+
+#[tauri::command]
+pub async fn tool_db_tables(
+    state: State<'_, AppState>,
+    session_id: String,
+    database: Option<String>,
+) -> ToolResult<Vec<DbTableDto>> {
+    state.database.tables(&session_id, database).await
+}
+
+#[tauri::command]
+pub async fn tool_db_query(
+    state: State<'_, AppState>,
+    input: DbQueryInput,
+) -> ToolResult<DbQueryResultDto> {
+    state.database.query(input).await
+}
+
+#[tauri::command]
+pub async fn tool_db_table_data(
+    state: State<'_, AppState>,
+    input: DbTableDataInput,
+) -> ToolResult<DbQueryResultDto> {
+    state.database.table_data(input).await
 }

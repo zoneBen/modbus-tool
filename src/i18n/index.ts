@@ -1,6 +1,7 @@
 import { createI18n } from "vue-i18n";
 import enUS from "./en-US";
 import zhCN from "./zh-CN";
+import { DB_EN_EXTRA, DB_ZH_EXTRA } from "./database-extra";
 import { EN_EXTRA, ZH_EXTRA } from "./tools-extra";
 
 const storedLocale =
@@ -25,13 +26,21 @@ function deepMerge(
   return result;
 }
 
-const zhMessages = deepMerge(
+const zhMerged = deepMerge(
   zhCN as unknown as Record<string, unknown>,
   ZH_EXTRA as unknown as Record<string, unknown>,
-) as unknown as typeof zhCN;
-const enMessages = deepMerge(
+);
+const enMerged = deepMerge(
   enUS as unknown as Record<string, unknown>,
   EN_EXTRA as unknown as Record<string, unknown>,
+);
+const zhMessages = deepMerge(
+  zhMerged,
+  DB_ZH_EXTRA as unknown as Record<string, unknown>,
+) as unknown as typeof zhCN;
+const enMessages = deepMerge(
+  enMerged,
+  DB_EN_EXTRA as unknown as Record<string, unknown>,
 ) as unknown as typeof enUS;
 
 export const i18n = createI18n({

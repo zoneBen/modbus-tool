@@ -10,6 +10,7 @@ use crate::event::event_bus;
 use crate::tools::{SshSessionManager, mcp_tools};
 
 pub fn run() -> Result<(), String> {
+    let _ = rustls::crypto::ring::default_provider().install_default();
     let runtime = tokio::runtime::Builder::new_multi_thread()
         .enable_all()
         .build()

@@ -4,7 +4,6 @@ import {
   ChartLine,
   Gauge,
   Globe2,
-  KeyRound,
   Lock,
   Network,
   Radar,
@@ -28,7 +27,6 @@ import PingTool from "@/components/tools/network/PingTool.vue";
 import PublicIpTool from "@/components/tools/network/PublicIpTool.vue";
 import SnmpTool from "@/components/tools/network/SnmpTool.vue";
 import SpeedTestTool from "@/components/tools/network/SpeedTestTool.vue";
-import SshTool from "@/components/tools/network/SshTool.vue";
 import SslCertTool from "@/components/tools/network/SslCertTool.vue";
 import TracerouteTool from "@/components/tools/network/TracerouteTool.vue";
 import TelnetTool from "@/components/tools/network/TelnetTool.vue";
@@ -59,7 +57,6 @@ const icons = {
   fileserver: Server,
   mqtt: Radio,
   publicip: Globe2,
-  ssh: KeyRound,
   discovery: Wifi,
   speedtest: Gauge,
   ssl: Lock,
@@ -109,7 +106,6 @@ const activeItem = computed(() => items.value.find((item) => item.id === active.
     <FileServerTool v-else-if="active === 'fileserver'" />
     <MqttTool v-else-if="active === 'mqtt'" />
     <PublicIpTool v-else-if="active === 'publicip'" />
-    <SshTool v-else-if="active === 'ssh'" />
     <LanDiscoveryTool v-else-if="active === 'discovery'" />
     <SpeedTestTool v-else-if="active === 'speedtest'" />
     <SslCertTool v-else-if="active === 'ssl'" />
