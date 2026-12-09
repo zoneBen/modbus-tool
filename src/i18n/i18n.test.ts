@@ -3,6 +3,7 @@ import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import enUS from "./en-US";
 import zhCN from "./zh-CN";
+import { DB_EN_EXTRA, DB_ZH_EXTRA } from "./database-extra";
 import { EN_EXTRA, ZH_EXTRA } from "./tools-extra";
 
 function merge(
@@ -26,12 +27,12 @@ function merge(
 }
 
 const zhAll = merge(
-  zhCN as unknown as Record<string, unknown>,
-  ZH_EXTRA as unknown as Record<string, unknown>,
+  merge(zhCN as unknown as Record<string, unknown>, ZH_EXTRA as unknown as Record<string, unknown>),
+  DB_ZH_EXTRA as unknown as Record<string, unknown>,
 );
 const enAll = merge(
-  enUS as unknown as Record<string, unknown>,
-  EN_EXTRA as unknown as Record<string, unknown>,
+  merge(enUS as unknown as Record<string, unknown>, EN_EXTRA as unknown as Record<string, unknown>),
+  DB_EN_EXTRA as unknown as Record<string, unknown>,
 );
 
 function flattenKeys(value: unknown, prefix = ""): string[] {

@@ -41,6 +41,16 @@ import {
   writeSingleRequestPdu,
 } from "./demo-codec";
 import type {
+  DbCell,
+  DbConnectInput,
+  DbConnectionState,
+  DbDatabase,
+  DbQueryInput,
+  DbQueryResult,
+  DbTable,
+  DbTableDataInput,
+} from "@/types/database";
+import type {
   ArpCapabilities,
   ArpEntry,
   ArpScanInput,
@@ -436,6 +446,10 @@ function generateValue(
 export function createDemoBridge(): IpcApi {
   const sessions = createDemoSessions();
   const listeners = new Map<AppEventName, Set<AnyHandler>>();
+  const demoDbSessions = new Map<
+    string,
+    { state: DbConnectionState; engine: "mysql" | "sqlite"; database: string }
+  >();
   const demoSshSessions = new Map<
     string,
     {
@@ -2870,6 +2884,176 @@ connected
     return `demo-${suggestedName}`;
   }
 
+  function demoDbDatabases(engine: "mysql" | "sqlite"): DbDatabase[] {
+    if (engine === "sqlite") return [{ name: "main" }];
+    return [{ name: "shop" }, { name: "analytics" }, { name: "information_schema" }];
+  }
+
+  function demoDbTables(database: string): DbTable[] {
+    if (database === "analytics") {
+      return [
+        { name: "events", kind: "table" },
+        { name: "daily_stats", kind: "table" },
+        { name: "event_summary", kind: "view" },
+      ];
+    }
+    if (database === "information_schema") {
+      return [
+        { name: "TABLES", kind: "view" },
+        { name: "COLUMNS", kind: "view" },
+      ];
+    }
+    return [
+      { name: "users", kind: "table" },
+      { name: "orders", kind: "table" },
+      { name: "products", kind: "table" },
+      { name: "order_summary", kind: "view" },
+    ];
+  }
+
+  function demoDbCell(text: string | null, kind: string): DbCell {
+    return { text, kind };
+  }
+
+  function demoDbResult(limit: number, offset: number): DbQueryResult {
+    const total = 53;
+    const names = ["Alpha", "Bravo", "Charlie", "Delta", "Echo", "Foxtrot", "Golf", "Hotel"];
+    const rows: DbCell[][] = [];
+    for (let index = offset; index < Math.min(total, offset + limit); index += 1) {
+      const id = index + 1;
+      rows.push([
+        demoDbCell(String(id), "int"),
+        demoDbCell(`${names[index % names.length]} 设备 ${id}`, "text"),
+        demoDbCell((12.5 + (index % 17) * 3.25).toFixed(2), "decimal"),
+        demoDbCell(index % 3 === 0 ? "0" : "1", "int"),
+        demoDbCell(
+          `2026-0${(index % 9) + 1}-${String((index % 27) + 1).padStart(2, "0")} 10:${String(
+            index % 60,
+          ).padStart(2, "0")}:00`,
+          "datetime",
+        ),
+        demoDbCell(index % 4 === 0 ? null : `备注 ${id}`, index % 4 === 0 ? "null" : "text"),
+        demoDbCell(index % 5 === 0 ? "DEADBEEF00FF" : "4142434445", "bytes"),
+        demoDbCell(
+          index % 2 === 0 ? '{"region":"east","online":true}' : null,
+          index % 2 === 0 ? "json" : "null",
+        ),
+      ]);
+    }
+    return {
+      columns: [
+        { name: "id", dataType: "bigint" },
+        { name: "name", dataType: "varchar(128)" },
+        { name: "price", dataType: "decimal(10,2)" },
+        { name: "active", dataType: "tinyint" },
+        { name: "created_at", dataType: "datetime" },
+        { name: "note", dataType: "text" },
+        { name: "payload", dataType: "blob" },
+        { name: "meta", dataType: "json" },
+      ],
+      rows,
+      rowsAffected: 0,
+      elapsedMs: 4.2,
+      truncated: offset + rows.length < total,
+      statementKind: "select",
+    };
+  }
+
+  async function toolDbConnect(input: DbConnectInput): Promise<DbConnectionState> {
+    await demoWait(360);
+    if (input.engine === "mysql" && (!input.host.trim() || !input.username.trim())) {
+      throw { code: "invalidHost", detail: "MySQL host and username are required" };
+    }
+    if (input.engine === "sqlite" && !input.filePath.trim()) {
+      throw { code: "invalidPath", detail: "SQLite file path is required" };
+    }
+    const sessionId = `db-demo-${Date.now().toString(36)}`;
+    const state: DbConnectionState = {
+      sessionId,
+      name:
+        input.name?.trim() ||
+        (input.engine === "mysql"
+          ? `${input.username}@${input.host}`
+          : input.filePath.split(/[\\/]/).pop() || "demo.sqlite"),
+      engine: input.engine,
+      host: input.engine === "mysql" ? input.host : undefined,
+      port: input.engine === "mysql" ? input.port : undefined,
+      database: input.engine === "mysql" ? input.database || "shop" : "main",
+      filePath: input.engine === "sqlite" ? input.filePath : undefined,
+      serverVersion: input.engine === "mysql" ? "8.4.0-demo" : "3.46.0",
+      status: "connected",
+      connectedAtMs: Date.now(),
+    };
+    demoDbSessions.set(sessionId, {
+      state,
+      engine: input.engine,
+      database: state.database ?? "main",
+    });
+    return state;
+  }
+
+  async function toolDbList(): Promise<DbConnectionState[]> {
+    return Array.from(demoDbSessions.values(), (session) => session.state);
+  }
+
+  async function toolDbDisconnect(sessionId: string): Promise<boolean> {
+    return demoDbSessions.delete(sessionId);
+  }
+
+  async function toolDbDatabases(sessionId: string): Promise<DbDatabase[]> {
+    await demoWait(80);
+    const session = demoDbSessions.get(sessionId);
+    if (!session) throw { code: "dbSessionMissing", detail: "Database session is not connected" };
+    return demoDbDatabases(session.engine);
+  }
+
+  async function toolDbTables(sessionId: string, database?: string): Promise<DbTable[]> {
+    await demoWait(80);
+    const session = demoDbSessions.get(sessionId);
+    if (!session) throw { code: "dbSessionMissing", detail: "Database session is not connected" };
+    return demoDbTables(database || session.database);
+  }
+
+  async function toolDbQuery(input: DbQueryInput): Promise<DbQueryResult> {
+    await demoWait(180);
+    if (!demoDbSessions.has(input.sessionId)) {
+      throw { code: "dbSessionMissing", detail: "Database session is not connected" };
+    }
+    const first = input.sql.trim().split(/\s+/, 1)[0]?.toLowerCase() ?? "";
+    if (["insert", "update", "delete", "create", "drop", "alter", "truncate"].includes(first)) {
+      return {
+        columns: [],
+        rows: [],
+        rowsAffected: first === "delete" ? 3 : 1,
+        lastInsertId: first === "insert" ? 54 : undefined,
+        elapsedMs: 2.1,
+        truncated: false,
+        statementKind: "write",
+      };
+    }
+    if (first === "show" || input.sql.toLowerCase().includes("tables")) {
+      const session = demoDbSessions.get(input.sessionId);
+      const tables = demoDbTables(input.database || session?.database || "shop");
+      return {
+        columns: [{ name: "Tables_in_demo", dataType: "varchar" }],
+        rows: tables.map((table) => [demoDbCell(table.name, "text")]),
+        rowsAffected: 0,
+        elapsedMs: 1.2,
+        truncated: false,
+        statementKind: "select",
+      };
+    }
+    return demoDbResult(input.maxRows, 0);
+  }
+
+  async function toolDbTableData(input: DbTableDataInput): Promise<DbQueryResult> {
+    await demoWait(140);
+    if (!demoDbSessions.has(input.sessionId)) {
+      throw { code: "dbSessionMissing", detail: "Database session is not connected" };
+    }
+    return demoDbResult(input.limit, input.offset);
+  }
+
   async function on<K extends AppEventName>(
     event: K,
     handler: (payload: AppEventMap[K]) => void,
@@ -2949,6 +3133,13 @@ connected
     toolSshReadOutput,
     toolSshMcpTools,
     toolSshMcpCall,
+    toolDbConnect,
+    toolDbList,
+    toolDbDisconnect,
+    toolDbDatabases,
+    toolDbTables,
+    toolDbQuery,
+    toolDbTableData,
     pickSavePath,
     pickFile,
     pickDirectory,

@@ -2,7 +2,7 @@ export default {
   app: {
     name: "Modbus Tool",
     tagline: "工业总线调试台",
-    version: "v0.8.0",
+    version: "v0.9.0",
     preview: "预览",
   },
   about: {

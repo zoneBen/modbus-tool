@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import {
   BellRing,
+  Database,
   Download,
   Info,
   LayoutDashboard,
@@ -11,6 +12,7 @@ import {
   Settings2,
   ShieldCheck,
   Sun,
+  Terminal,
   Upload,
   Wrench,
 } from "@lucide/vue";
@@ -29,6 +31,8 @@ type RailView =
   | "networkTools"
   | "devTools"
   | "securityTools"
+  | "ssh"
+  | "database"
   | "settings"
   | "about";
 
@@ -48,6 +52,8 @@ const emit = defineEmits<{
   (event: "open-network-tools"): void;
   (event: "open-dev-tools"): void;
   (event: "open-security-tools"): void;
+  (event: "open-ssh"): void;
+  (event: "open-database"): void;
   (event: "open-about"): void;
   (event: "import-config"): void;
   (event: "export-config"): void;
@@ -254,6 +260,52 @@ const { t } = useI18n();
             </button>
           </TooltipTrigger>
           <TooltipContent side="right">{{ t("nav.securityTools") }}</TooltipContent>
+        </Tooltip>
+
+        <Tooltip>
+          <TooltipTrigger as-child>
+            <button
+              type="button"
+              class="relative flex size-10 items-center justify-center rounded-xl transition-colors hover:bg-overlay-3"
+              :class="
+                activeView === 'ssh'
+                  ? 'bg-rx/10 text-rx'
+                  : 'text-muted-foreground hover:text-foreground'
+              "
+              :aria-label="t('nav.ssh')"
+              @click="emit('open-ssh')"
+            >
+              <span
+                v-if="activeView === 'ssh'"
+                class="absolute -left-[10px] h-5 w-[2px] rounded-full bg-rx"
+              />
+              <Terminal class="size-[18px]" />
+            </button>
+          </TooltipTrigger>
+          <TooltipContent side="right">{{ t("nav.ssh") }}</TooltipContent>
+        </Tooltip>
+
+        <Tooltip>
+          <TooltipTrigger as-child>
+            <button
+              type="button"
+              class="relative flex size-10 items-center justify-center rounded-xl transition-colors hover:bg-overlay-3"
+              :class="
+                activeView === 'database'
+                  ? 'bg-sim/10 text-sim'
+                  : 'text-muted-foreground hover:text-foreground'
+              "
+              :aria-label="t('nav.database')"
+              @click="emit('open-database')"
+            >
+              <span
+                v-if="activeView === 'database'"
+                class="absolute -left-[10px] h-5 w-[2px] rounded-full bg-sim"
+              />
+              <Database class="size-[18px]" />
+            </button>
+          </TooltipTrigger>
+          <TooltipContent side="right">{{ t("nav.database") }}</TooltipContent>
         </Tooltip>
       </nav>
 

@@ -1164,3 +1164,126 @@ pub struct McpCallInput {
     #[serde(default)]
     pub arguments: serde_json::Value,
 }
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DbConnectInput {
+    /// "mysql" or "sqlite"; the manager is structured so Pg/Oracle can be added later.
+    pub engine: String,
+    #[serde(default)]
+    pub name: Option<String>,
+    #[serde(default)]
+    pub host: String,
+    #[serde(default = "default_mysql_port")]
+    pub port: u16,
+    #[serde(default)]
+    pub username: String,
+    #[serde(default)]
+    pub password: Option<String>,
+    #[serde(default)]
+    pub database: String,
+    #[serde(default)]
+    pub file_path: String,
+    #[serde(default)]
+    pub create: bool,
+    #[serde(default)]
+    pub tls: bool,
+    #[serde(default = "default_ssh_timeout")]
+    pub timeout_ms: u64,
+}
+
+fn default_mysql_port() -> u16 {
+    3306
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DbConnectionStateDto {
+    pub session_id: String,
+    pub name: Option<String>,
+    pub engine: String,
+    pub host: Option<String>,
+    pub port: Option<u16>,
+    pub database: Option<String>,
+    pub file_path: Option<String>,
+    pub server_version: Option<String>,
+    pub status: String,
+    pub detail: Option<String>,
+    pub connected_at_ms: u64,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DbDatabaseDto {
+    pub name: String,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DbTableDto {
+    pub name: String,
+    /// "table" or "view"
+    pub kind: String,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DbColumnMetaDto {
+    pub name: String,
+    pub data_type: String,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DbCellDto {
+    /// None means SQL NULL; empty strings remain distinguishable.
+    pub text: Option<String>,
+    pub kind: String,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DbQueryResultDto {
+    pub columns: Vec<DbColumnMetaDto>,
+    pub rows: Vec<Vec<DbCellDto>>,
+    pub rows_affected: u64,
+    pub last_insert_id: Option<u64>,
+    pub elapsed_ms: f64,
+    pub truncated: bool,
+    /// "select", "write" or "other"
+    pub statement_kind: String,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DbQueryInput {
+    pub session_id: String,
+    #[serde(default)]
+    pub database: Option<String>,
+    pub sql: String,
+    #[serde(default = "default_db_max_rows")]
+    pub max_rows: u32,
+    #[serde(default = "default_ssh_timeout")]
+    pub timeout_ms: u64,
+}
+
+fn default_db_max_rows() -> u32 {
+    500
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DbTableDataInput {
+    pub session_id: String,
+    #[serde(default)]
+    pub database: Option<String>,
+    pub table: String,
+    #[serde(default = "default_db_page_size")]
+    pub limit: u32,
+    #[serde(default)]
+    pub offset: u32,
+}
+
+fn default_db_page_size() -> u32 {
+    100
+}

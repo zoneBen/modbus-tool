@@ -27,6 +27,15 @@ import type {
   WorkspaceSnapshot,
 } from "./models";
 import type {
+  DbConnectInput,
+  DbConnectionState,
+  DbDatabase,
+  DbQueryInput,
+  DbQueryResult,
+  DbTable,
+  DbTableDataInput,
+} from "./database";
+import type {
   ArpCapabilities,
   ArpScanInput,
   ArpScanResult,
@@ -206,6 +215,13 @@ export interface IpcApi {
   toolSshReadOutput(sessionId: string, cursor?: number): Promise<SshReadResult>;
   toolSshMcpTools(): Promise<McpToolDescriptor[]>;
   toolSshMcpCall(name: string, args: Record<string, unknown>): Promise<unknown>;
+  toolDbConnect(input: DbConnectInput): Promise<DbConnectionState>;
+  toolDbList(): Promise<DbConnectionState[]>;
+  toolDbDisconnect(sessionId: string): Promise<boolean>;
+  toolDbDatabases(sessionId: string): Promise<DbDatabase[]>;
+  toolDbTables(sessionId: string, database?: string): Promise<DbTable[]>;
+  toolDbQuery(input: DbQueryInput): Promise<DbQueryResult>;
+  toolDbTableData(input: DbTableDataInput): Promise<DbQueryResult>;
   pickSavePath(suggestedName: string): Promise<string | null>;
   toolSshExecute(input: SshInput): Promise<SshResult>;
   toolLanDiscovery(input: DiscoveryInput): Promise<DiscoveryResult>;

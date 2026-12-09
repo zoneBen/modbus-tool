@@ -88,6 +88,7 @@ fn forward(app: &tauri::AppHandle, event: AppEvent) {
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
+    let _ = rustls::crypto::ring::default_provider().install_default();
     let _ = tracing_subscriber::fmt()
         .with_env_filter(tracing_subscriber::EnvFilter::from_default_env())
         .try_init();
@@ -100,6 +101,7 @@ pub fn run() {
     let fileserver = Arc::new(tools::FileServerManager::new());
     let mqtt = Arc::new(tools::MqttManager::new(bus.clone()));
     let ssh = Arc::new(tools::SshSessionManager::new(bus.clone()));
+    let database = Arc::new(tools::DatabaseManager::new());
     let setup_bus = bus.clone();
     let state_manager = manager.clone();
     let state_scans = scans.clone();
@@ -108,6 +110,7 @@ pub fn run() {
     let state_fileserver = fileserver.clone();
     let state_mqtt = mqtt.clone();
     let state_ssh = ssh.clone();
+    let state_database = database.clone();
     let shutdown_manager = manager.clone();
     let shutdown_network = network.clone();
     let shutdown_scans = scans.clone();
@@ -115,6 +118,7 @@ pub fn run() {
     let shutdown_fileserver = fileserver.clone();
     let shutdown_mqtt = mqtt.clone();
     let shutdown_ssh = ssh.clone();
+    let shutdown_database = database.clone();
 
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
@@ -126,6 +130,7 @@ pub fn run() {
             fileserver: state_fileserver,
             mqtt: state_mqtt,
             ssh: state_ssh,
+            database: state_database,
         })
         .on_window_event(move |_window, event| {
             if matches!(event, tauri::WindowEvent::Destroyed) {
@@ -136,6 +141,7 @@ pub fn run() {
                 let fileserver = shutdown_fileserver.clone();
                 let mqtt = shutdown_mqtt.clone();
                 let ssh = shutdown_ssh.clone();
+                let database = shutdown_database.clone();
                 tauri::async_runtime::spawn(async move {
                     network.stop_all().await;
                     manager.shutdown_all().await;
@@ -143,6 +149,7 @@ pub fn run() {
                     tools.shutdown();
                     mqtt.stop_all().await;
                     ssh.stop_all().await;
+                    database.disconnect_all().await;
                     fileserver.shutdown().await;
                 });
             }
@@ -238,6 +245,13 @@ pub fn run() {
             tools::commands::tool_ssh_read_output,
             tools::commands::tool_ssh_mcp_tools,
             tools::commands::tool_ssh_mcp_call,
+            tools::commands::tool_db_connect,
+            tools::commands::tool_db_list,
+            tools::commands::tool_db_disconnect,
+            tools::commands::tool_db_databases,
+            tools::commands::tool_db_tables,
+            tools::commands::tool_db_query,
+            tools::commands::tool_db_table_data,
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");

@@ -1,5 +1,6 @@
 mod arp;
 pub mod commands;
+mod database;
 mod discovery;
 mod dns;
 pub mod event;
@@ -30,6 +31,7 @@ use uuid::Uuid;
 
 use crate::event::EventBus;
 
+pub use self::database::DatabaseManager;
 pub use self::fileserver::FileServerManager;
 pub use self::mqtt::MqttManager;
 pub use self::ssh_session::SshSessionManager;

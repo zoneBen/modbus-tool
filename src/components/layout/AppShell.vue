@@ -6,7 +6,9 @@ import AboutOverlay from "@/components/about/AboutOverlay.vue";
 import AlertsWorkspace from "@/components/alerts/AlertsWorkspace.vue";
 import TrendOverlay from "@/components/chart/TrendOverlay.vue";
 import DevToolsWorkspace from "@/components/tools/DevToolsWorkspace.vue";
+import DatabaseWorkspace from "@/components/database/DatabaseWorkspace.vue";
 import SecurityToolsWorkspace from "@/components/tools/SecurityToolsWorkspace.vue";
+import SshWorkspace from "@/components/ssh/SshWorkspace.vue";
 import NetworkToolsWorkspace from "@/components/tools/NetworkToolsWorkspace.vue";
 import {
   AlertDialog,
@@ -60,7 +62,15 @@ const initialDialog = initialParams.get("dialog");
 const initialPageParam = initialParams.get("page");
 const initialTool = initialParams.get("tool");
 type PageView =
-  "workspace" | "network" | "scan" | "alerts" | "networkTools" | "devTools" | "securityTools";
+  | "workspace"
+  | "network"
+  | "scan"
+  | "alerts"
+  | "networkTools"
+  | "devTools"
+  | "securityTools"
+  | "ssh"
+  | "database";
 const initialPage: PageView =
   initialPageParam === "net-tools"
     ? "networkTools"
@@ -68,9 +78,13 @@ const initialPage: PageView =
       ? "devTools"
       : initialPageParam === "sec-tools"
         ? "securityTools"
-        : initialDialog === "network" || initialDialog === "scan" || initialDialog === "alerts"
-          ? initialDialog
-          : "workspace";
+        : initialPageParam === "ssh"
+          ? "ssh"
+          : initialPageParam === "database"
+            ? "database"
+            : initialDialog === "network" || initialDialog === "scan" || initialDialog === "alerts"
+              ? initialDialog
+              : "workspace";
 const page = ref<PageView>(initialPage);
 const newSessionOpen = ref(initialDialog === "session");
 const settingsOpen = ref(initialDialog === "settings");
@@ -91,6 +105,8 @@ const railView = computed<
   | "networkTools"
   | "devTools"
   | "securityTools"
+  | "ssh"
+  | "database"
   | "settings"
   | "about"
 >(() => {
@@ -293,6 +309,8 @@ function startResize(event: PointerEvent): void {
         @open-network-tools="page = 'networkTools'"
         @open-dev-tools="page = 'devTools'"
         @open-security-tools="page = 'securityTools'"
+        @open-ssh="page = 'ssh'"
+        @open-database="page = 'database'"
         @open-about="aboutOpen = true"
         @import-config="importConfig"
         @export-config="exportConfig"
@@ -347,6 +365,8 @@ function startResize(event: PointerEvent): void {
       <NetworkToolsWorkspace v-else-if="page === 'networkTools'" :initial-tool="initialTool" />
       <DevToolsWorkspace v-else-if="page === 'devTools'" :initial-tool="initialTool" />
       <SecurityToolsWorkspace v-else-if="page === 'securityTools'" :initial-tool="initialTool" />
+      <SshWorkspace v-else-if="page === 'ssh'" />
+      <DatabaseWorkspace v-else-if="page === 'database'" />
     </div>
 
     <NewSessionDialog v-model:open="newSessionOpen" />
