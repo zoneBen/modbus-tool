@@ -27,13 +27,24 @@ import type {
   WorkspaceSnapshot,
 } from "./models";
 import type {
+  DbCompareInput,
   DbConnectInput,
   DbConnectionState,
+  DbDataCompareInput,
+  DbDataCompareResult,
   DbDatabase,
+  DbExportInput,
+  DbExportResult,
+  DbImportInput,
+  DbImportResult,
   DbQueryInput,
   DbQueryResult,
+  DbStructureCompareResult,
   DbTable,
   DbTableDataInput,
+  DbTableMeta,
+  DbUpdateRowInput,
+  DbUpdateRowResult,
 } from "./database";
 import type {
   ArpCapabilities,
@@ -222,6 +233,16 @@ export interface IpcApi {
   toolDbTables(sessionId: string, database?: string): Promise<DbTable[]>;
   toolDbQuery(input: DbQueryInput): Promise<DbQueryResult>;
   toolDbTableData(input: DbTableDataInput): Promise<DbQueryResult>;
+  toolDbTableMeta(
+    sessionId: string,
+    database: string | undefined,
+    table: string,
+  ): Promise<DbTableMeta>;
+  toolDbUpdateRow(input: DbUpdateRowInput): Promise<DbUpdateRowResult>;
+  toolDbCompareStructure(input: DbCompareInput): Promise<DbStructureCompareResult>;
+  toolDbCompareData(input: DbDataCompareInput): Promise<DbDataCompareResult>;
+  toolDbExportSql(input: DbExportInput): Promise<DbExportResult>;
+  toolDbImportSql(input: DbImportInput): Promise<DbImportResult>;
   pickSavePath(suggestedName: string): Promise<string | null>;
   toolSshExecute(input: SshInput): Promise<SshResult>;
   toolLanDiscovery(input: DiscoveryInput): Promise<DiscoveryResult>;

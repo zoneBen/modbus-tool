@@ -44,11 +44,22 @@ import type {
   DbCell,
   DbConnectInput,
   DbConnectionState,
+  DbCompareInput,
   DbDatabase,
+  DbDataCompareInput,
+  DbDataCompareResult,
+  DbExportInput,
+  DbExportResult,
+  DbImportInput,
+  DbImportResult,
   DbQueryInput,
   DbQueryResult,
+  DbStructureCompareResult,
   DbTable,
   DbTableDataInput,
+  DbTableMeta,
+  DbUpdateRowInput,
+  DbUpdateRowResult,
 } from "@/types/database";
 import type {
   ArpCapabilities,
@@ -2916,7 +2927,7 @@ connected
   }
 
   function demoDbResult(limit: number, offset: number): DbQueryResult {
-    const total = 53;
+    const total = 253;
     const names = ["Alpha", "Bravo", "Charlie", "Delta", "Echo", "Foxtrot", "Golf", "Hotel"];
     const rows: DbCell[][] = [];
     for (let index = offset; index < Math.min(total, offset + limit); index += 1) {
@@ -2956,6 +2967,7 @@ connected
       elapsedMs: 4.2,
       truncated: offset + rows.length < total,
       statementKind: "select",
+      totalRows: total,
     };
   }
 
@@ -3054,6 +3066,172 @@ connected
     return demoDbResult(input.limit, input.offset);
   }
 
+  async function toolDbTableMeta(
+    _sessionId: string,
+    database: string | undefined,
+    table: string,
+  ): Promise<DbTableMeta> {
+    await demoWait(80);
+    return {
+      database,
+      table,
+      columns: [
+        { name: "id", dataType: "bigint", nullable: false, primaryKey: true },
+        { name: "name", dataType: "varchar(128)", nullable: false, primaryKey: false },
+        { name: "price", dataType: "decimal(10,2)", nullable: true, primaryKey: false },
+        { name: "active", dataType: "tinyint", nullable: true, primaryKey: false },
+        { name: "created_at", dataType: "datetime", nullable: true, primaryKey: false },
+        { name: "note", dataType: "text", nullable: true, primaryKey: false },
+        { name: "payload", dataType: "blob", nullable: true, primaryKey: false },
+        { name: "meta", dataType: "json", nullable: true, primaryKey: false },
+      ],
+      primaryKeys: ["id"],
+    };
+  }
+
+  async function toolDbUpdateRow(input: DbUpdateRowInput): Promise<DbUpdateRowResult> {
+    await demoWait(160);
+    if (!input.primaryKeys.length) {
+      throw { code: "dbNoPrimaryKey", detail: "This table has no primary key" };
+    }
+    return { rowsAffected: 1, elapsedMs: 12.4 };
+  }
+
+  async function toolDbCompareStructure(input: DbCompareInput): Promise<DbStructureCompareResult> {
+    await demoWait(520);
+    return {
+      source: input.sourceDatabase || "shop",
+      target: input.targetDatabase || "analytics",
+      summary: { same: 1, changed: 1, missingSource: 1, missingTarget: 1 },
+      tables: [
+        {
+          table: "users",
+          status: "changed",
+          source: [
+            { name: "id", dataType: "bigint", nullable: false, primaryKey: true },
+            { name: "name", dataType: "varchar(128)", nullable: false, primaryKey: false },
+            { name: "email", dataType: "varchar(255)", nullable: true, primaryKey: false },
+          ],
+          target: [
+            { name: "id", dataType: "bigint", nullable: false, primaryKey: true },
+            { name: "name", dataType: "varchar(128)", nullable: false, primaryKey: false },
+            { name: "email", dataType: "text", nullable: true, primaryKey: false },
+            { name: "created_at", dataType: "datetime", nullable: true, primaryKey: false },
+          ],
+          changes: ["email: type varchar(255) -> text", "created_at: only in target"],
+        },
+        {
+          table: "orders",
+          status: "same",
+          source: [
+            { name: "id", dataType: "bigint", nullable: false, primaryKey: true },
+            { name: "amount", dataType: "decimal(10,2)", nullable: true, primaryKey: false },
+          ],
+          target: [
+            { name: "id", dataType: "bigint", nullable: false, primaryKey: true },
+            { name: "amount", dataType: "decimal(10,2)", nullable: true, primaryKey: false },
+          ],
+          changes: [],
+        },
+        {
+          table: "products",
+          status: "missingTarget",
+          source: [
+            { name: "id", dataType: "bigint", nullable: false, primaryKey: true },
+            { name: "title", dataType: "varchar(128)", nullable: false, primaryKey: false },
+          ],
+          target: undefined,
+          changes: [],
+        },
+        {
+          table: "events",
+          status: "missingSource",
+          source: undefined,
+          target: [
+            { name: "id", dataType: "bigint", nullable: false, primaryKey: true },
+            { name: "payload", dataType: "json", nullable: true, primaryKey: false },
+          ],
+          changes: [],
+        },
+      ],
+    };
+  }
+
+  async function toolDbCompareData(input: DbDataCompareInput): Promise<DbDataCompareResult> {
+    await demoWait(620);
+    const cell = (text: string | null, kind: string) => ({ text, kind });
+    return {
+      sourceTable: input.sourceTable,
+      targetTable: input.targetTable,
+      columns: ["id", "name", "price", "note"],
+      primaryKeys: ["id"],
+      summary: { same: 251, changed: 1, missingSource: 1, missingTarget: 1 },
+      truncated: false,
+      rows: [
+        {
+          key: "2",
+          status: "changed",
+          source: [
+            cell("2", "int"),
+            cell("Bravo 设备 2", "text"),
+            cell("15.75", "decimal"),
+            cell(null, "null"),
+          ],
+          target: [
+            cell("2", "int"),
+            cell("Bravo 设备 2", "text"),
+            cell("18.00", "decimal"),
+            cell("价格调整", "text"),
+          ],
+          changes: [
+            { column: "price", source: cell("15.75", "decimal"), target: cell("18.00", "decimal") },
+            { column: "note", source: cell(null, "null"), target: cell("价格调整", "text") },
+          ],
+        },
+        {
+          key: "54",
+          status: "added",
+          source: undefined,
+          target: [
+            cell("54", "int"),
+            cell("新增设备", "text"),
+            cell("99.00", "decimal"),
+            cell("target only", "text"),
+          ],
+          changes: [],
+        },
+        {
+          key: "53",
+          status: "removed",
+          source: [
+            cell("53", "int"),
+            cell("旧设备", "text"),
+            cell("12.00", "decimal"),
+            cell("source only", "text"),
+          ],
+          target: undefined,
+          changes: [],
+        },
+      ],
+    };
+  }
+
+  async function toolDbExportSql(input: DbExportInput): Promise<DbExportResult> {
+    await demoWait(420);
+    return {
+      filePath: input.filePath,
+      tables: input.tables.length ? input.tables : ["users", "orders", "products"],
+      rows: 253,
+      bytes: 48_420,
+      elapsedMs: 410,
+    };
+  }
+
+  async function toolDbImportSql(_input: DbImportInput): Promise<DbImportResult> {
+    await demoWait(480);
+    return { executed: 12, failed: 0, errors: [], elapsedMs: 460 };
+  }
+
   async function on<K extends AppEventName>(
     event: K,
     handler: (payload: AppEventMap[K]) => void,
@@ -3140,6 +3318,12 @@ connected
     toolDbTables,
     toolDbQuery,
     toolDbTableData,
+    toolDbTableMeta,
+    toolDbUpdateRow,
+    toolDbCompareStructure,
+    toolDbCompareData,
+    toolDbExportSql,
+    toolDbImportSql,
     pickSavePath,
     pickFile,
     pickDirectory,

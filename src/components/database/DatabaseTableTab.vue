@@ -1,38 +1,73 @@
 <script setup lang="ts">
-import { ChevronLeft, ChevronRight, RefreshCw, Table2 } from "@lucide/vue";
-import { computed, ref, watch } from "vue";
+import {
+  ChevronLeft,
+  ChevronRight,
+  ChevronsLeft,
+  ChevronsRight,
+  RefreshCw,
+  Table2,
+} from "@lucide/vue";
+import { computed, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import { useI18n } from "vue-i18n";
+import { toast } from "vue-sonner";
 import DatabaseGrid from "@/components/database/DatabaseGrid.vue";
-import { Button } from "@/components/ui/button";
 import FormSelect from "@/components/common/FormSelect.vue";
+import { Button } from "@/components/ui/button";
+import { copyText } from "@/lib/clipboard";
+import { buildDelete, buildInsert, buildSelect, buildUpdate } from "@/lib/db-sql";
 import { ipc } from "@/lib/ipc";
 import { toolErrorText } from "@/lib/tool-error";
-import type { DbQueryResult } from "@/types/database";
+import type { DbCell, DbQueryResult, DbTableMeta } from "@/types/database";
 
 const props = defineProps<{
   sessionId: string;
   database?: string;
   table: string;
   connected: boolean;
+  engine: string;
 }>();
 
 const { t } = useI18n();
 const pageSize = ref("100");
 const offset = ref(0);
 const result = ref<DbQueryResult | null>(null);
+const meta = ref<DbTableMeta | null>(null);
 const loading = ref(false);
 const error = ref<string | null>(null);
+const menu = ref<{
+  x: number;
+  y: number;
+  rowIndex: number;
+  columnIndex: number;
+} | null>(null);
 
 const limit = computed(() => Math.min(1000, Math.max(1, Number(pageSize.value) || 100)));
+const total = computed(() => {
+  if (result.value?.totalRows !== undefined) return result.value.totalRows;
+  if (!result.value) return 0;
+  return offset.value + result.value.rows.length + (result.value.truncated ? 1 : 0);
+});
+const totalPages = computed(() =>
+  total.value > 0 ? Math.max(1, Math.ceil(total.value / limit.value)) : null,
+);
 const page = computed(() => Math.floor(offset.value / limit.value) + 1);
 const canPrev = computed(() => offset.value > 0);
-const canNext = computed(() => Boolean(result.value?.truncated));
+const canNext = computed(() => {
+  if (result.value?.totalRows !== undefined) {
+    return offset.value + limit.value < result.value.totalRows;
+  }
+  return Boolean(result.value?.truncated) || result.value?.rows.length === limit.value;
+});
+const editable = computed(() => Boolean(meta.value && meta.value.primaryKeys.length > 0));
+const primaryKeys = computed(() => meta.value?.primaryKeys ?? []);
+const columns = computed(() => result.value?.columns.map((column) => column.name) ?? []);
 
 const pageSizeOptions = [
   { value: "50", label: "50" },
   { value: "100", label: "100" },
   { value: "250", label: "250" },
   { value: "500", label: "500" },
+  { value: "1000", label: "1000" },
 ];
 
 async function load(): Promise<void> {
@@ -58,20 +93,47 @@ async function load(): Promise<void> {
   }
 }
 
+async function loadMeta(): Promise<void> {
+  if (!props.connected) {
+    meta.value = null;
+    return;
+  }
+  try {
+    meta.value = await ipc.toolDbTableMeta(props.sessionId, props.database, props.table);
+  } catch {
+    meta.value = null;
+  }
+}
+
 function refresh(): void {
   void load();
+  void loadMeta();
+}
+
+function goToOffset(next: number): void {
+  const clamped = Math.max(0, next);
+  if (clamped === offset.value) return;
+  offset.value = clamped;
+  void load();
+}
+
+function first(): void {
+  goToOffset(0);
 }
 
 function previous(): void {
   if (!canPrev.value) return;
-  offset.value = Math.max(0, offset.value - limit.value);
-  void load();
+  goToOffset(Math.max(0, offset.value - limit.value));
 }
 
 function next(): void {
   if (!canNext.value) return;
-  offset.value += limit.value;
-  void load();
+  goToOffset(offset.value + limit.value);
+}
+
+function last(): void {
+  if (total.value <= 0) return;
+  goToOffset(Math.floor((total.value - 1) / limit.value) * limit.value);
 }
 
 function changePageSize(): void {
@@ -79,14 +141,123 @@ function changePageSize(): void {
   void load();
 }
 
+function rowAt(rowIndex: number): DbCell[] | null {
+  return result.value?.rows[rowIndex] ?? null;
+}
+
+function primaryKeyValues(row: DbCell[]): Array<{ column: string; value: string | null }> {
+  return primaryKeys.value.map((key) => {
+    const index = columns.value.indexOf(key);
+    return {
+      column: key,
+      value: index >= 0 ? (row[index]?.text ?? null) : null,
+    };
+  });
+}
+
+async function commitEdit(payload: {
+  rowIndex: number;
+  column: string;
+  value: string | null;
+  row: DbCell[];
+}): Promise<void> {
+  try {
+    await ipc.toolDbUpdateRow({
+      sessionId: props.sessionId,
+      database: props.database,
+      table: props.table,
+      primaryKeys: primaryKeyValues(payload.row),
+      changes: [{ column: payload.column, value: payload.value }],
+    });
+    toast.success(t("database.updateSuccess"));
+    await load();
+  } catch (cause: unknown) {
+    toast.error(toolErrorText(t, cause));
+  }
+}
+
+async function setNull(rowIndex: number, columnIndex: number): Promise<void> {
+  const row = rowAt(rowIndex);
+  const column = columns.value[columnIndex];
+  if (!row || !column) return;
+  await commitEdit({ rowIndex, column, value: null, row });
+  menu.value = null;
+}
+
+async function copySql(kind: "insert" | "update" | "delete" | "select" | "cell"): Promise<void> {
+  const current = menu.value;
+  const row = current ? rowAt(current.rowIndex) : null;
+  if (!current || !row) return;
+  const engine = props.engine;
+  const database = props.database;
+  const table = props.table;
+  let sql: string | null = null;
+  if (kind === "cell") {
+    sql = row[current.columnIndex]?.text ?? "NULL";
+  } else if (kind === "insert") {
+    sql = buildInsert(engine, database, table, columns.value, row);
+  } else if (kind === "update") {
+    sql = buildUpdate(engine, database, table, columns.value, row, primaryKeys.value);
+  } else if (kind === "delete") {
+    sql = buildDelete(engine, database, table, columns.value, row, primaryKeys.value);
+  } else if (kind === "select") {
+    sql = buildSelect(engine, database, table, columns.value, row, primaryKeys.value);
+  }
+  if (!sql) {
+    toast.info(t("database.noPrimaryKey"));
+    menu.value = null;
+    return;
+  }
+  if (await copyText(sql)) {
+    toast.success(t("common.copiedShort"));
+  } else {
+    toast.error(t("tools.copyFailed"));
+  }
+  menu.value = null;
+}
+
+function onContextMenu(payload: {
+  event: MouseEvent;
+  rowIndex: number;
+  columnIndex: number;
+}): void {
+  const x = Math.min(payload.event.clientX, window.innerWidth - 230);
+  const y = Math.min(payload.event.clientY, window.innerHeight - 250);
+  menu.value = {
+    x,
+    y,
+    rowIndex: payload.rowIndex,
+    columnIndex: payload.columnIndex,
+  };
+}
+
+function closeMenu(): void {
+  menu.value = null;
+}
+
+function onKeydown(event: KeyboardEvent): void {
+  if (event.key === "Escape") closeMenu();
+}
+
 watch(
   () => [props.sessionId, props.database, props.table, props.connected],
   () => {
     offset.value = 0;
     void load();
+    void loadMeta();
   },
   { immediate: true },
 );
+
+onMounted(() => {
+  window.addEventListener("click", closeMenu);
+  window.addEventListener("keydown", onKeydown);
+});
+
+onBeforeUnmount(() => {
+  window.removeEventListener("click", closeMenu);
+  window.removeEventListener("keydown", onKeydown);
+});
 </script>
 
 <template>
@@ -104,46 +275,28 @@ watch(
       <span v-if="result" class="numeric text-[10px] text-muted-foreground">
         {{ t("database.elapsed", { ms: result.elapsedMs }) }}
       </span>
-      <div class="ml-auto flex items-center gap-1">
-        <div class="w-[74px]">
-          <FormSelect
-            v-model="pageSize"
-            :options="pageSizeOptions"
-            @update:model-value="changePageSize"
-          />
-        </div>
-        <Button
-          variant="ghost"
-          size="sm"
-          class="h-7 gap-1 px-1.5 text-[10.5px] text-muted-foreground"
-          :disabled="!canPrev || loading"
-          @click="previous"
-        >
-          <ChevronLeft class="size-3" />
-          {{ t("database.previous") }}
-        </Button>
-        <span class="numeric w-8 text-center text-[10px] text-muted-foreground">{{ page }}</span>
-        <Button
-          variant="ghost"
-          size="sm"
-          class="h-7 gap-1 px-1.5 text-[10.5px] text-muted-foreground"
-          :disabled="!canNext || loading"
-          @click="next"
-        >
-          {{ t("database.next") }}
-          <ChevronRight class="size-3" />
-        </Button>
-        <Button
-          variant="ghost"
-          size="icon-xs"
-          class="size-7 text-muted-foreground"
-          :disabled="loading"
-          :title="t('database.refresh')"
-          @click="refresh"
-        >
-          <RefreshCw class="size-3" :class="{ 'animate-spin': loading }" />
-        </Button>
-      </div>
+      <span v-if="meta" class="text-[10px] text-muted-foreground">
+        {{ t("database.columnsCount", { count: meta.columns.length }) }}
+        <span v-if="primaryKeys.length" class="ml-1 text-warn">
+          PK: {{ primaryKeys.join(", ") }}
+        </span>
+      </span>
+      <span v-if="editable" class="ml-auto text-[9.5px] text-signal">
+        {{ t("database.doubleClickEdit") }}
+      </span>
+      <span v-else class="ml-auto text-[9.5px] text-muted-foreground">
+        {{ t("database.readOnlyTable") }}
+      </span>
+      <Button
+        variant="ghost"
+        size="icon-xs"
+        class="size-7 text-muted-foreground"
+        :disabled="loading"
+        :title="t('database.refresh')"
+        @click="refresh"
+      >
+        <RefreshCw class="size-3" :class="{ 'animate-spin': loading }" />
+      </Button>
     </div>
 
     <p
@@ -153,6 +306,127 @@ watch(
       {{ error }}
     </p>
 
-    <DatabaseGrid :result="result" :loading="loading" :empty-label="t('database.emptyTable')" />
+    <DatabaseGrid
+      :result="result"
+      :loading="loading"
+      :empty-label="t('database.emptyTable')"
+      :editable="editable"
+      :primary-keys="primaryKeys"
+      :show-truncated="false"
+      @edit="commitEdit"
+      @contextmenu="onContextMenu"
+    />
+
+    <div
+      class="flex flex-wrap items-center gap-2 rounded-xl border border-hairline bg-well-soft px-2.5 py-1.5 text-[10px] text-muted-foreground"
+    >
+      <span class="numeric">
+        {{ t("database.pageInfo", { page, pages: totalPages ?? 1, total }) }}
+      </span>
+      <div class="ml-auto flex items-center gap-1">
+        <div class="w-[72px]">
+          <FormSelect
+            v-model="pageSize"
+            :options="pageSizeOptions"
+            @update:model-value="changePageSize"
+          />
+        </div>
+        <Button
+          variant="ghost"
+          size="icon-xs"
+          class="size-7 text-muted-foreground"
+          :disabled="!canPrev || loading"
+          :title="t('database.first')"
+          @click="first"
+        >
+          <ChevronsLeft class="size-3.5" />
+        </Button>
+        <Button
+          variant="ghost"
+          size="icon-xs"
+          class="size-7 text-muted-foreground"
+          :disabled="!canPrev || loading"
+          :title="t('database.previous')"
+          @click="previous"
+        >
+          <ChevronLeft class="size-3.5" />
+        </Button>
+        <span class="numeric min-w-[64px] text-center"> {{ page }} / {{ totalPages ?? 1 }} </span>
+        <Button
+          variant="ghost"
+          size="icon-xs"
+          class="size-7 text-muted-foreground"
+          :disabled="!canNext || loading"
+          :title="t('database.next')"
+          @click="next"
+        >
+          <ChevronRight class="size-3.5" />
+        </Button>
+        <Button
+          variant="ghost"
+          size="icon-xs"
+          class="size-7 text-muted-foreground"
+          :disabled="!canNext || loading"
+          :title="t('database.last')"
+          @click="last"
+        >
+          <ChevronsRight class="size-3.5" />
+        </Button>
+      </div>
+    </div>
+
+    <div
+      v-if="menu"
+      class="fixed z-50 w-[218px] overflow-hidden rounded-lg border border-hairline-strong bg-[color:var(--glass-strong)] py-1 text-[11px] shadow-2xl shadow-black/40 backdrop-blur-xl"
+      :style="{ left: `${menu.x}px`, top: `${menu.y}px` }"
+      @click.stop
+    >
+      <button
+        type="button"
+        class="block w-full px-3 py-1.5 text-left text-[11px] text-foreground hover:bg-overlay-1 disabled:cursor-not-allowed disabled:opacity-40"
+        @click="copySql('select')"
+      >
+        {{ t("database.context.select") }}
+      </button>
+      <button
+        type="button"
+        class="block w-full px-3 py-1.5 text-left text-[11px] text-foreground hover:bg-overlay-1 disabled:cursor-not-allowed disabled:opacity-40"
+        @click="copySql('insert')"
+      >
+        {{ t("database.context.insert") }}
+      </button>
+      <button
+        type="button"
+        class="block w-full px-3 py-1.5 text-left text-[11px] text-foreground hover:bg-overlay-1 disabled:cursor-not-allowed disabled:opacity-40"
+        :disabled="!primaryKeys.length"
+        @click="copySql('update')"
+      >
+        {{ t("database.context.update") }}
+      </button>
+      <button
+        type="button"
+        class="block w-full px-3 py-1.5 text-left text-[11px] text-foreground hover:bg-overlay-1 disabled:cursor-not-allowed disabled:opacity-40"
+        :disabled="!primaryKeys.length"
+        @click="copySql('delete')"
+      >
+        {{ t("database.context.delete") }}
+      </button>
+      <div class="my-1 h-px bg-hairline" />
+      <button
+        type="button"
+        class="block w-full px-3 py-1.5 text-left text-[11px] text-foreground hover:bg-overlay-1 disabled:cursor-not-allowed disabled:opacity-40"
+        @click="copySql('cell')"
+      >
+        {{ t("database.context.copyCell") }}
+      </button>
+      <button
+        v-if="editable"
+        type="button"
+        class="block w-full px-3 py-1.5 text-left text-[11px] text-foreground hover:bg-overlay-1 disabled:cursor-not-allowed disabled:opacity-40"
+        @click="setNull(menu.rowIndex, menu.columnIndex)"
+      >
+        {{ t("database.context.setNull") }}
+      </button>
+    </div>
   </div>
 </template>

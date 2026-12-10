@@ -21,13 +21,24 @@ import type {
   WorkspaceSnapshot,
 } from "@/types/models";
 import type {
+  DbCompareInput,
   DbConnectInput,
   DbConnectionState,
+  DbDataCompareInput,
+  DbDataCompareResult,
   DbDatabase,
+  DbExportInput,
+  DbExportResult,
+  DbImportInput,
+  DbImportResult,
   DbQueryInput,
   DbQueryResult,
+  DbStructureCompareResult,
   DbTable,
   DbTableDataInput,
+  DbTableMeta,
+  DbUpdateRowInput,
+  DbUpdateRowResult,
 } from "@/types/database";
 import type {
   ArpCapabilities,
@@ -224,6 +235,18 @@ function createTauriBridge(): IpcApi {
     toolDbQuery: (input: DbQueryInput) => invoke<DbQueryResult>("tool_db_query", { input }),
     toolDbTableData: (input: DbTableDataInput) =>
       invoke<DbQueryResult>("tool_db_table_data", { input }),
+    toolDbTableMeta: (sessionId: string, database: string | undefined, table: string) =>
+      invoke<DbTableMeta>("tool_db_table_meta", { sessionId, database: database || null, table }),
+    toolDbUpdateRow: (input: DbUpdateRowInput) =>
+      invoke<DbUpdateRowResult>("tool_db_update_row", { input }),
+    toolDbCompareStructure: (input: DbCompareInput) =>
+      invoke<DbStructureCompareResult>("tool_db_compare_structure", { input }),
+    toolDbCompareData: (input: DbDataCompareInput) =>
+      invoke<DbDataCompareResult>("tool_db_compare_data", { input }),
+    toolDbExportSql: (input: DbExportInput) =>
+      invoke<DbExportResult>("tool_db_export_sql", { input }),
+    toolDbImportSql: (input: DbImportInput) =>
+      invoke<DbImportResult>("tool_db_import_sql", { input }),
     pickSavePath: async (suggestedName: string) => {
       const path = await save({ defaultPath: suggestedName });
       return typeof path === "string" ? path : null;

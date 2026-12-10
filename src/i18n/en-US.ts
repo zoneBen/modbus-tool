@@ -2,7 +2,7 @@ export default {
   app: {
     name: "Modbus Tool",
     tagline: "Industrial bus console",
-    version: "v0.9.0",
+    version: "v0.10.0",
     preview: "Preview",
   },
   about: {
