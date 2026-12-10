@@ -143,7 +143,7 @@ function onKeydown(event: KeyboardEvent): void {
       <textarea
         v-model="sql"
         spellcheck="false"
-        class="scrollbar-thin numeric h-[150px] w-full resize-y rounded-lg border border-hairline bg-[#0a111b] px-3 py-2 text-[11.5px] leading-relaxed text-foreground outline-none focus:border-signal/50"
+        class="scrollbar-thin numeric h-[150px] w-full resize-y rounded-lg border border-hairline bg-well px-3 py-2 text-[11.5px] leading-relaxed text-foreground caret-signal outline-none placeholder:text-muted-foreground/50 focus:border-signal/50"
         :placeholder="t('database.sqlPlaceholder')"
         @keydown="onKeydown"
       />

@@ -6,17 +6,19 @@ use super::dns;
 use super::fs_rename;
 use super::http_client;
 use super::model::{
-    ArpCapabilitiesDto, ArpScanInput, ArpScanResultDto, ContinuousPingInput, DbConnectInput,
-    DbConnectionStateDto, DbDatabaseDto, DbQueryInput, DbQueryResultDto, DbTableDataInput,
-    DbTableDto, DiscoveryInput, DiscoveryResultDto, DnsQueryInput, DnsResultDto,
-    FileServerStartInput, FileServerStatusDto, FsListInput, FsListResultDto, HashInput,
-    HttpRequestInput, HttpResponseDto, McpCallInput, MqttBrokerInput, MqttPublishInput,
-    MqttSubscribeInput, PingInput, PortListInput, PortListResultDto, PublicIpDto, RenameInput,
-    RenameResultDto, SearchInput, SnmpInput, SnmpResultDto, SpeedTestInput, SpeedTestResultDto,
-    SshConnectInput, SshDownloadInput, SshInput, SshListResultDto, SshReadResultDto, SshResultDto,
-    SshSessionStateDto, SshTransferInput, SslCertInput, SslCertResultDto, TelnetResultDto,
-    TelnetTestInput, TextConvertInput, TextConvertResultDto, ToolErrorDto, ToolResult,
-    TracerouteInput,
+    ArpCapabilitiesDto, ArpScanInput, ArpScanResultDto, ContinuousPingInput, DbCompareInput,
+    DbConnectInput, DbConnectionStateDto, DbDataCompareInput, DbDataCompareResultDto,
+    DbDatabaseDto, DbExportInput, DbExportResultDto, DbImportInput, DbImportResultDto,
+    DbQueryInput, DbQueryResultDto, DbStructureCompareResultDto, DbTableDataInput, DbTableDto,
+    DbTableMetaDto, DbUpdateRowInput, DbUpdateRowResultDto, DiscoveryInput, DiscoveryResultDto,
+    DnsQueryInput, DnsResultDto, FileServerStartInput, FileServerStatusDto, FsListInput,
+    FsListResultDto, HashInput, HttpRequestInput, HttpResponseDto, McpCallInput, MqttBrokerInput,
+    MqttPublishInput, MqttSubscribeInput, PingInput, PortListInput, PortListResultDto, PublicIpDto,
+    RenameInput, RenameResultDto, SearchInput, SnmpInput, SnmpResultDto, SpeedTestInput,
+    SpeedTestResultDto, SshConnectInput, SshDownloadInput, SshInput, SshListResultDto,
+    SshReadResultDto, SshResultDto, SshSessionStateDto, SshTransferInput, SslCertInput,
+    SslCertResultDto, TelnetResultDto, TelnetTestInput, TextConvertInput, TextConvertResultDto,
+    ToolErrorDto, ToolResult, TracerouteInput,
 };
 use super::telnet;
 use super::{discovery, ports, public_ip, snmp, speedtest, ssh, ssh_mcp, ssl_cert, text_codec};
@@ -381,4 +383,57 @@ pub async fn tool_db_table_data(
     input: DbTableDataInput,
 ) -> ToolResult<DbQueryResultDto> {
     state.database.table_data(input).await
+}
+
+#[tauri::command]
+pub async fn tool_db_table_meta(
+    state: State<'_, AppState>,
+    session_id: String,
+    database: Option<String>,
+    table: String,
+) -> ToolResult<DbTableMetaDto> {
+    state
+        .database
+        .table_meta(&session_id, database, &table)
+        .await
+}
+
+#[tauri::command]
+pub async fn tool_db_update_row(
+    state: State<'_, AppState>,
+    input: DbUpdateRowInput,
+) -> ToolResult<DbUpdateRowResultDto> {
+    state.database.update_row(input).await
+}
+
+#[tauri::command]
+pub async fn tool_db_compare_structure(
+    state: State<'_, AppState>,
+    input: DbCompareInput,
+) -> ToolResult<DbStructureCompareResultDto> {
+    state.database.compare_structure(input).await
+}
+
+#[tauri::command]
+pub async fn tool_db_compare_data(
+    state: State<'_, AppState>,
+    input: DbDataCompareInput,
+) -> ToolResult<DbDataCompareResultDto> {
+    state.database.compare_data(input).await
+}
+
+#[tauri::command]
+pub async fn tool_db_export_sql(
+    state: State<'_, AppState>,
+    input: DbExportInput,
+) -> ToolResult<DbExportResultDto> {
+    state.database.export_sql(input).await
+}
+
+#[tauri::command]
+pub async fn tool_db_import_sql(
+    state: State<'_, AppState>,
+    input: DbImportInput,
+) -> ToolResult<DbImportResultDto> {
+    state.database.import_sql(input).await
 }

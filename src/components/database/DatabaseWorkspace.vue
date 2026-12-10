@@ -4,7 +4,10 @@ import {
   ChevronRight,
   Database,
   Eye,
+  FileCode2,
   FilePlus2,
+  FileUp,
+  GitCompare,
   Plug,
   Plus,
   Power,
@@ -17,7 +20,9 @@ import {
 import { computed, onMounted, reactive, ref, watch } from "vue";
 import { useI18n } from "vue-i18n";
 import { toast } from "vue-sonner";
+import DatabaseCompareDialog from "@/components/database/DatabaseCompareDialog.vue";
 import DatabaseConnectionDialog from "@/components/database/DatabaseConnectionDialog.vue";
+import DatabaseExportDialog from "@/components/database/DatabaseExportDialog.vue";
 import DatabaseQueryTab from "@/components/database/DatabaseQueryTab.vue";
 import DatabaseTableTab from "@/components/database/DatabaseTableTab.vue";
 import { Button } from "@/components/ui/button";
@@ -29,6 +34,8 @@ import type { DbDatabase, DbTable, DbTab } from "@/types/database";
 const { t } = useI18n();
 const db = useDatabaseStore();
 const dialogOpen = ref(false);
+const exportOpen = ref(false);
+const compareOpen = ref(false);
 const editProfileId = ref<string | null>(null);
 const busyId = ref<string | null>(null);
 const databases = ref<DbDatabase[]>([]);
@@ -259,6 +266,54 @@ watch(
     if (connected.value) await loadTree();
   },
 );
+
+async function importSql(): Promise<void> {
+  if (!connected.value || !activeSessionId.value) return;
+  const path = await ipc.pickFile([
+    { name: "SQL", extensions: ["sql"] },
+    { name: t("database.allFiles"), extensions: ["*"] },
+  ]);
+  if (!path) return;
+  if (!window.confirm(t("database.importConfirm"))) return;
+  try {
+    const result = await ipc.toolDbImportSql({
+      sessionId: activeSessionId.value,
+      database: currentDatabase.value ?? undefined,
+      filePath: path,
+      stopOnError: true,
+    });
+    if (result.failed) {
+      toast.warning(
+        t("database.importSuccess", {
+          executed: result.executed,
+          failed: result.failed,
+        }),
+        { description: result.errors[0] },
+      );
+    } else {
+      toast.success(
+        t("database.importSuccess", {
+          executed: result.executed,
+          failed: result.failed,
+        }),
+      );
+    }
+    await loadTree();
+  } catch (cause: unknown) {
+    toast.error(t("database.importFailed"), {
+      description: toolErrorText(t, cause),
+    });
+  }
+}
+
+function openExport(): void {
+  if (!connected.value) return;
+  exportOpen.value = true;
+}
+
+function openCompare(): void {
+  compareOpen.value = true;
+}
 
 onMounted(async () => {
   await db.init();
@@ -502,6 +557,35 @@ onMounted(async () => {
         >
           {{ t(`database.statuses.${status}`) }}
         </span>
+        <Button
+          variant="ghost"
+          size="sm"
+          class="h-7 gap-1 px-1.5 text-[10px] text-muted-foreground"
+          :disabled="!connected"
+          @click="importSql"
+        >
+          <FileUp class="size-3" />
+          {{ t("database.importSql") }}
+        </Button>
+        <Button
+          variant="ghost"
+          size="sm"
+          class="h-7 gap-1 px-1.5 text-[10px] text-muted-foreground"
+          :disabled="!connected"
+          @click="openExport"
+        >
+          <FileCode2 class="size-3" />
+          {{ t("database.exportSql") }}
+        </Button>
+        <Button
+          variant="ghost"
+          size="sm"
+          class="h-7 gap-1 px-1.5 text-[10px] text-muted-foreground"
+          @click="openCompare"
+        >
+          <GitCompare class="size-3" />
+          {{ t("database.compare") }}
+        </Button>
       </div>
 
       <div
@@ -557,6 +641,7 @@ onMounted(async () => {
                   :database="tab.database"
                   :table="tab.table ?? ''"
                   :connected="connected"
+                  :engine="active.engine"
                 />
               </div>
             </template>
@@ -595,5 +680,11 @@ onMounted(async () => {
       :profile-id="editProfileId"
       @connect="connectProfile"
     />
+    <DatabaseExportDialog
+      v-model:open="exportOpen"
+      :session-id="activeSessionId"
+      :database="currentDatabase"
+    />
+    <DatabaseCompareDialog v-model:open="compareOpen" />
   </div>
 </template>

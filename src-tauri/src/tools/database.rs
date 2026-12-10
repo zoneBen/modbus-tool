@@ -1,19 +1,26 @@
-use std::collections::HashMap;
+use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::io::Write as IoWrite;
 use std::path::Path;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use mysql_async::consts::ColumnType;
 use mysql_async::prelude::*;
-use mysql_async::{Column, Conn, Opts, OptsBuilder, Row, SslOpts, Value as MyValue};
+use mysql_async::{Column, Conn, Opts, OptsBuilder, Params, Row, SslOpts, Value as MyValue};
 use rusqlite::Connection;
-use rusqlite::types::ValueRef;
+use rusqlite::params_from_iter;
+use rusqlite::types::{Value as SqlValue, ValueRef};
+use tokio::io::AsyncWriteExt;
 use tokio::sync::Mutex as AsyncMutex;
 use uuid::Uuid;
 
 use super::model::{
-    DbCellDto, DbColumnMetaDto, DbConnectInput, DbConnectionStateDto, DbDatabaseDto, DbQueryInput,
-    DbQueryResultDto, DbTableDataInput, DbTableDto, ToolErrorDto, ToolResult,
+    DbCellChangeDto, DbCellDto, DbColumnDefDto, DbColumnMetaDto, DbCompareInput,
+    DbCompareSummaryDto, DbConnectInput, DbConnectionStateDto, DbDataCompareInput,
+    DbDataCompareResultDto, DbDataRowDiffDto, DbDatabaseDto, DbExportInput, DbExportResultDto,
+    DbImportInput, DbImportResultDto, DbQueryInput, DbQueryResultDto, DbStructureCompareResultDto,
+    DbStructureTableDiffDto, DbTableDataInput, DbTableDto, DbTableMetaDto, DbUpdateRowInput,
+    DbUpdateRowResultDto, ToolErrorDto, ToolResult,
 };
 
 const MAX_CELL_TEXT: usize = 16 * 1024;
@@ -364,7 +371,7 @@ impl DatabaseManager {
 
     pub async fn table_data(&self, input: DbTableDataInput) -> ToolResult<DbQueryResultDto> {
         let session = self.session(&input.session_id)?;
-        let limit = input.limit.clamp(1, 1_000);
+        let limit = input.limit.clamp(1, 5_000);
         let offset = input.offset;
         let started = Instant::now();
         match &session.driver {
@@ -383,6 +390,19 @@ impl DatabaseManager {
                     ),
                     None => format!("SELECT * FROM {table} LIMIT {limit} OFFSET {offset}"),
                 };
+                let count_sql = match input
+                    .database
+                    .as_deref()
+                    .map(str::trim)
+                    .filter(|value| !value.is_empty())
+                {
+                    Some(database) => format!(
+                        "SELECT COUNT(*) FROM {}.{}",
+                        quote_mysql(database),
+                        quote_mysql(&input.table)
+                    ),
+                    None => format!("SELECT COUNT(*) FROM {}", quote_mysql(&input.table)),
+                };
                 let mut conn = mysql.conn.lock().await;
                 if let Some(database) = input
                     .database
@@ -392,20 +412,712 @@ impl DatabaseManager {
                 {
                     use_database(&mut conn, database).await?;
                 }
-                mysql_query(&mut conn, &sql, limit, started).await
+                let total: Option<u64> = conn.query_first(&count_sql).await.ok().flatten();
+                let mut data = mysql_query(&mut conn, &sql, limit, started).await?;
+                data.total_rows = total;
+                Ok(data)
             }
             DbDriver::Sqlite(sqlite) => {
                 let conn = sqlite.conn.clone();
                 let table = input.table.replace('"', "\"\"");
                 let sql = format!("SELECT * FROM \"{table}\" LIMIT {limit} OFFSET {offset}");
+                let count_sql = format!("SELECT COUNT(*) FROM \"{table}\"");
                 tokio::task::spawn_blocking(move || {
                     let conn = conn.lock().unwrap_or_else(|poison| poison.into_inner());
-                    sqlite_query(&conn, &sql, limit, started)
+                    let total: Option<u64> = conn
+                        .query_row(&count_sql, [], |row| row.get::<_, i64>(0))
+                        .ok()
+                        .map(|value| value.max(0) as u64);
+                    let mut data = sqlite_query(&conn, &sql, limit, started)?;
+                    data.total_rows = total;
+                    Ok::<DbQueryResultDto, ToolErrorDto>(data)
                 })
                 .await
                 .map_err(|error| ToolErrorDto::new("dbQuery", error.to_string()))?
             }
         }
+    }
+
+    pub async fn table_meta(
+        &self,
+        session_id: &str,
+        database: Option<String>,
+        table: &str,
+    ) -> ToolResult<DbTableMetaDto> {
+        let session = self.session(session_id)?;
+        match &session.driver {
+            DbDriver::MySql(mysql) => {
+                let database = database
+                    .or_else(|| mysql.current_db.lock().ok().and_then(|value| value.clone()))
+                    .ok_or_else(|| ToolErrorDto::new("dbDatabaseRequired", "Select a database"))?;
+                let mut conn = mysql.conn.lock().await;
+                use_database(&mut conn, &database).await?;
+                let columns = mysql_table_meta(&mut conn, &database, table).await?;
+                let primary_keys = columns
+                    .iter()
+                    .filter(|column| column.primary_key)
+                    .map(|column| column.name.clone())
+                    .collect();
+                Ok(DbTableMetaDto {
+                    database: Some(database),
+                    table: table.to_owned(),
+                    columns,
+                    primary_keys,
+                })
+            }
+            DbDriver::Sqlite(sqlite) => {
+                let conn = sqlite.conn.clone();
+                let table_for_task = table.to_owned();
+                let mut meta = tokio::task::spawn_blocking(move || {
+                    let conn = conn.lock().unwrap_or_else(|poison| poison.into_inner());
+                    sqlite_table_meta(&conn, &table_for_task)
+                })
+                .await
+                .map_err(|error| ToolErrorDto::new("dbQuery", error.to_string()))??;
+                meta.database = Some("main".to_owned());
+                Ok(meta)
+            }
+        }
+    }
+
+    pub async fn update_row(&self, input: DbUpdateRowInput) -> ToolResult<DbUpdateRowResultDto> {
+        if input.changes.is_empty() {
+            return Err(ToolErrorDto::new("dbNoChanges", "No columns to update"));
+        }
+        let meta = self
+            .table_meta(&input.session_id, input.database.clone(), &input.table)
+            .await?;
+        if meta.primary_keys.is_empty() {
+            return Err(ToolErrorDto::new(
+                "dbNoPrimaryKey",
+                "This table has no primary key; editing is disabled",
+            ));
+        }
+        let known: BTreeSet<&str> = meta
+            .columns
+            .iter()
+            .map(|column| column.name.as_str())
+            .collect();
+        for change in &input.changes {
+            if !known.contains(change.column.as_str()) {
+                return Err(ToolErrorDto::new(
+                    "dbUnknownColumn",
+                    format!("Unknown column: {}", change.column),
+                ));
+            }
+        }
+        let mut primary_values = Vec::with_capacity(meta.primary_keys.len());
+        for key in &meta.primary_keys {
+            let value = input
+                .primary_keys
+                .iter()
+                .find(|value| value.column == *key)
+                .ok_or_else(|| {
+                    ToolErrorDto::new(
+                        "dbMissingPrimaryKey",
+                        format!("Missing primary key value for {key}"),
+                    )
+                })?;
+            if value.value.is_none() {
+                return Err(ToolErrorDto::new(
+                    "dbMissingPrimaryKey",
+                    "Primary key values cannot be NULL",
+                ));
+            }
+            primary_values.push(value);
+        }
+
+        let session = self.session(&input.session_id)?;
+        let started = Instant::now();
+        let affected = match &session.driver {
+            DbDriver::MySql(mysql) => {
+                let database = input
+                    .database
+                    .as_deref()
+                    .map(str::trim)
+                    .filter(|value| !value.is_empty())
+                    .ok_or_else(|| ToolErrorDto::new("dbDatabaseRequired", "Select a database"))?;
+                let table_ref = format!("{}.{}", quote_mysql(database), quote_mysql(&input.table));
+                let assignments = input
+                    .changes
+                    .iter()
+                    .map(|change| format!("{} = ?", quote_mysql(&change.column)))
+                    .collect::<Vec<_>>()
+                    .join(", ");
+                let wheres = meta
+                    .primary_keys
+                    .iter()
+                    .map(|key| format!("{} = ?", quote_mysql(key)))
+                    .collect::<Vec<_>>()
+                    .join(" AND ");
+                let sql = format!("UPDATE {table_ref} SET {assignments} WHERE {wheres}");
+                let mut params = input
+                    .changes
+                    .iter()
+                    .map(|change| mysql_value(change.value.as_deref()))
+                    .collect::<Vec<_>>();
+                params.extend(
+                    primary_values
+                        .iter()
+                        .map(|value| mysql_value(value.value.as_deref())),
+                );
+                let mut conn = mysql.conn.lock().await;
+                use_database(&mut conn, database).await?;
+                tokio::time::timeout(
+                    Duration::from_secs(30),
+                    conn.exec_drop(sql, Params::Positional(params)),
+                )
+                .await
+                .map_err(|_| ToolErrorDto::new("dbTimeout", "Update timed out"))?
+                .map_err(|error| ToolErrorDto::new("dbUpdate", error.to_string()))?;
+                conn.affected_rows()
+            }
+            DbDriver::Sqlite(sqlite) => {
+                let conn = sqlite.conn.clone();
+                let table = input.table.replace('"', "\"\"");
+                let assignments = input
+                    .changes
+                    .iter()
+                    .map(|change| format!("\"{}\" = ?", change.column.replace('"', "\"\"")))
+                    .collect::<Vec<_>>()
+                    .join(", ");
+                let wheres = meta
+                    .primary_keys
+                    .iter()
+                    .map(|key| format!("\"{}\" = ?", key.replace('"', "\"\"")))
+                    .collect::<Vec<_>>()
+                    .join(" AND ");
+                let sql = format!("UPDATE \"{table}\" SET {assignments} WHERE {wheres}");
+                let mut values = input
+                    .changes
+                    .iter()
+                    .map(|change| sqlite_value(change.value.as_deref()))
+                    .collect::<Vec<_>>();
+                values.extend(
+                    primary_values
+                        .iter()
+                        .map(|value| sqlite_value(value.value.as_deref())),
+                );
+                tokio::task::spawn_blocking(move || {
+                    let conn = conn.lock().unwrap_or_else(|poison| poison.into_inner());
+                    conn.execute(&sql, params_from_iter(values.iter()))
+                        .map(|value| value as u64)
+                        .map_err(|error| ToolErrorDto::new("dbUpdate", error.to_string()))
+                })
+                .await
+                .map_err(|error| ToolErrorDto::new("dbUpdate", error.to_string()))??
+            }
+        };
+        Ok(DbUpdateRowResultDto {
+            rows_affected: affected,
+            elapsed_ms: elapsed(started),
+        })
+    }
+
+    pub async fn compare_structure(
+        &self,
+        input: DbCompareInput,
+    ) -> ToolResult<DbStructureCompareResultDto> {
+        let source_tables = self
+            .tables(&input.source_session_id, input.source_database.clone())
+            .await?;
+        let target_tables = self
+            .tables(&input.target_session_id, input.target_database.clone())
+            .await?;
+        let source_names: BTreeMap<String, DbTableDto> = source_tables
+            .into_iter()
+            .map(|table| (table.name.clone(), table))
+            .collect();
+        let target_names: BTreeMap<String, DbTableDto> = target_tables
+            .into_iter()
+            .map(|table| (table.name.clone(), table))
+            .collect();
+        let union: BTreeSet<String> = source_names
+            .keys()
+            .chain(target_names.keys())
+            .cloned()
+            .collect();
+        let mut tables = Vec::new();
+        let mut summary = DbCompareSummaryDto {
+            same: 0,
+            changed: 0,
+            missing_source: 0,
+            missing_target: 0,
+        };
+        for name in union {
+            let source = if source_names.contains_key(&name) {
+                Some(
+                    self.table_meta(
+                        &input.source_session_id,
+                        input.source_database.clone(),
+                        &name,
+                    )
+                    .await?
+                    .columns,
+                )
+            } else {
+                None
+            };
+            let target = if target_names.contains_key(&name) {
+                Some(
+                    self.table_meta(
+                        &input.target_session_id,
+                        input.target_database.clone(),
+                        &name,
+                    )
+                    .await?
+                    .columns,
+                )
+            } else {
+                None
+            };
+            let (status, changes) = match (&source, &target) {
+                (None, Some(_)) => ("missingSource", Vec::new()),
+                (Some(_), None) => ("missingTarget", Vec::new()),
+                (Some(source), Some(target)) => {
+                    let changes = compare_columns(source, target);
+                    (
+                        if changes.is_empty() {
+                            "same"
+                        } else {
+                            "changed"
+                        },
+                        changes,
+                    )
+                }
+                (None, None) => continue,
+            };
+            match status {
+                "same" => summary.same += 1,
+                "changed" => summary.changed += 1,
+                "missingSource" => summary.missing_source += 1,
+                "missingTarget" => summary.missing_target += 1,
+                _ => {}
+            }
+            tables.push(DbStructureTableDiffDto {
+                table: name,
+                status: status.to_owned(),
+                source,
+                target,
+                changes,
+            });
+        }
+        Ok(DbStructureCompareResultDto {
+            source: input
+                .source_database
+                .clone()
+                .unwrap_or_else(|| "source".to_owned()),
+            target: input
+                .target_database
+                .clone()
+                .unwrap_or_else(|| "target".to_owned()),
+            tables,
+            summary,
+        })
+    }
+
+    pub async fn compare_data(
+        &self,
+        input: DbDataCompareInput,
+    ) -> ToolResult<DbDataCompareResultDto> {
+        let source_meta = self
+            .table_meta(
+                &input.source_session_id,
+                input.source_database.clone(),
+                &input.source_table,
+            )
+            .await?;
+        let target_meta = self
+            .table_meta(
+                &input.target_session_id,
+                input.target_database.clone(),
+                &input.target_table,
+            )
+            .await?;
+        if source_meta.primary_keys.is_empty() {
+            return Err(ToolErrorDto::new(
+                "dbNoPrimaryKey",
+                "Source table has no primary key",
+            ));
+        }
+        if target_meta.primary_keys.is_empty() {
+            return Err(ToolErrorDto::new(
+                "dbNoPrimaryKey",
+                "Target table has no primary key",
+            ));
+        }
+        let limit = input.limit.clamp(1, 5_000);
+        let source = self
+            .table_data(DbTableDataInput {
+                session_id: input.source_session_id.clone(),
+                database: input.source_database.clone(),
+                table: input.source_table.clone(),
+                limit,
+                offset: 0,
+            })
+            .await?;
+        let target = self
+            .table_data(DbTableDataInput {
+                session_id: input.target_session_id.clone(),
+                database: input.target_database.clone(),
+                table: input.target_table.clone(),
+                limit,
+                offset: 0,
+            })
+            .await?;
+        let columns = union_columns(&source.columns, &target.columns);
+        let source_key_indices = key_indices(&source.columns, &source_meta.primary_keys)?;
+        let target_key_indices = key_indices(&target.columns, &source_meta.primary_keys)?;
+        let source_map = rows_by_key(&source.rows, &source.columns, &columns, &source_key_indices);
+        let target_map = rows_by_key(&target.rows, &target.columns, &columns, &target_key_indices);
+        let keys: BTreeSet<String> = source_map
+            .keys()
+            .chain(target_map.keys())
+            .cloned()
+            .collect();
+        let mut rows = Vec::new();
+        let mut summary = DbCompareSummaryDto {
+            same: 0,
+            changed: 0,
+            missing_source: 0,
+            missing_target: 0,
+        };
+        for key in keys {
+            let source_row = source_map.get(&key);
+            let target_row = target_map.get(&key);
+            match (source_row, target_row) {
+                (Some(source_row), Some(target_row)) => {
+                    let changes = compare_cells(&columns, source_row, target_row);
+                    if changes.is_empty() {
+                        summary.same += 1;
+                    } else {
+                        summary.changed += 1;
+                        rows.push(DbDataRowDiffDto {
+                            key: display_key(source_row, &columns, &source_meta.primary_keys),
+                            status: "changed".to_owned(),
+                            source: Some(source_row.clone()),
+                            target: Some(target_row.clone()),
+                            changes,
+                        });
+                    }
+                }
+                (Some(source_row), None) => {
+                    summary.missing_target += 1;
+                    rows.push(DbDataRowDiffDto {
+                        key: display_key(source_row, &columns, &source_meta.primary_keys),
+                        status: "removed".to_owned(),
+                        source: Some(source_row.clone()),
+                        target: None,
+                        changes: Vec::new(),
+                    });
+                }
+                (None, Some(target_row)) => {
+                    summary.missing_source += 1;
+                    rows.push(DbDataRowDiffDto {
+                        key: display_key(target_row, &columns, &source_meta.primary_keys),
+                        status: "added".to_owned(),
+                        source: None,
+                        target: Some(target_row.clone()),
+                        changes: Vec::new(),
+                    });
+                }
+                (None, None) => {}
+            }
+        }
+        Ok(DbDataCompareResultDto {
+            source_table: input.source_table,
+            target_table: input.target_table,
+            columns,
+            primary_keys: source_meta.primary_keys,
+            rows,
+            summary,
+            truncated: source.truncated || target.truncated,
+        })
+    }
+
+    pub async fn export_sql(&self, input: DbExportInput) -> ToolResult<DbExportResultDto> {
+        let session = self.session(&input.session_id)?;
+        let started = Instant::now();
+        match &session.driver {
+            DbDriver::MySql(mysql) => {
+                let database = input
+                    .database
+                    .as_deref()
+                    .map(str::trim)
+                    .filter(|value| !value.is_empty())
+                    .ok_or_else(|| ToolErrorDto::new("dbDatabaseRequired", "Select a database"))?
+                    .to_owned();
+                let all_tables = self
+                    .tables(&input.session_id, Some(database.clone()))
+                    .await?;
+                let selected: Vec<String> = all_tables
+                    .into_iter()
+                    .filter(|table| table.kind == "table")
+                    .map(|table| table.name)
+                    .filter(|name| input.tables.is_empty() || input.tables.contains(name))
+                    .collect();
+                if selected.is_empty() {
+                    return Err(ToolErrorDto::new("dbExportEmpty", "No tables to export"));
+                }
+                let mut conn = mysql.conn.lock().await;
+                use_database(&mut conn, &database).await?;
+                let mut file = tokio::fs::File::create(&input.file_path)
+                    .await
+                    .map_err(|error| ToolErrorDto::new("fsWriteFailed", error.to_string()))?;
+                let mut bytes = 0u64;
+                let mut rows = 0u64;
+                let header = format!(
+                    "-- Modbus Tool SQL export\n-- database: {database}\n-- generated: {}\n\n",
+                    now_ms()
+                );
+                write_bytes(&mut file, header.as_bytes(), &mut bytes).await?;
+                for table in &selected {
+                    let table_ref = format!("{}.{}", quote_mysql(&database), quote_mysql(table));
+                    if input.include_schema {
+                        let sql = format!("SHOW CREATE TABLE {table_ref}");
+                        let mut result = conn
+                            .query_iter(sql)
+                            .await
+                            .map_err(|error| ToolErrorDto::new("dbQuery", error.to_string()))?;
+                        if let Some(row) = result
+                            .next()
+                            .await
+                            .map_err(|error| ToolErrorDto::new("dbQuery", error.to_string()))?
+                        {
+                            let create: String = row.get(1).unwrap_or_default();
+                            let statement =
+                                format!("DROP TABLE IF EXISTS {table_ref};\n{create};\n\n");
+                            write_bytes(&mut file, statement.as_bytes(), &mut bytes).await?;
+                        }
+                        let _ = result.drop_result().await;
+                    }
+                    if input.include_data {
+                        let sql = format!("SELECT * FROM {table_ref}");
+                        let mut result = conn
+                            .query_iter(sql)
+                            .await
+                            .map_err(|error| ToolErrorDto::new("dbQuery", error.to_string()))?;
+                        let columns: Vec<String> = result
+                            .columns_ref()
+                            .iter()
+                            .map(|column| quote_mysql(&column.name_str()))
+                            .collect();
+                        let column_list = columns.join(", ");
+                        while let Some(row) = result
+                            .next()
+                            .await
+                            .map_err(|error| ToolErrorDto::new("dbQuery", error.to_string()))?
+                        {
+                            let values = (0..row.len())
+                                .map(|index| {
+                                    mysql_sql_literal(row.as_ref(index), &row.columns_ref()[index])
+                                })
+                                .collect::<Vec<_>>()
+                                .join(", ");
+                            let statement = format!(
+                                "INSERT INTO {table_ref} ({column_list}) VALUES ({values});\n"
+                            );
+                            write_bytes(&mut file, statement.as_bytes(), &mut bytes).await?;
+                            rows += 1;
+                        }
+                    }
+                }
+                write_bytes(
+                    &mut file,
+                    b"
+SET FOREIGN_KEY_CHECKS=1;
+",
+                    &mut bytes,
+                )
+                .await?;
+                file.flush()
+                    .await
+                    .map_err(|error| ToolErrorDto::new("fsWriteFailed", error.to_string()))?;
+                Ok(DbExportResultDto {
+                    file_path: input.file_path,
+                    tables: selected,
+                    rows,
+                    bytes,
+                    elapsed_ms: elapsed(started),
+                })
+            }
+            DbDriver::Sqlite(sqlite) => {
+                let conn = sqlite.conn.clone();
+                let file_path = input.file_path.clone();
+                let tables_filter = input.tables.clone();
+                let include_schema = input.include_schema;
+                let include_data = input.include_data;
+                tokio::task::spawn_blocking(move || {
+                    let conn = conn
+                        .lock()
+                        .unwrap_or_else(|poison| poison.into_inner());
+                    let mut file = std::fs::File::create(&file_path)
+                        .map_err(|error| ToolErrorDto::new("fsWriteFailed", error.to_string()))?;
+                    let mut bytes = 0u64;
+                    let mut rows = 0u64;
+                    let header = format!(
+                        "-- Modbus Tool SQL export\n-- database: main\n-- generated: {}\n\n",
+                        now_ms()
+                    );
+                    write_std(&mut file, header.as_bytes(), &mut bytes)?;
+                    let tables = sqlite_table_names(&conn)?
+                        .into_iter()
+                        .filter(|name| tables_filter.is_empty() || tables_filter.contains(name))
+                        .collect::<Vec<_>>();
+                    for table in &tables {
+                        let escaped = table.replace('"', "\"\"");
+                        if include_schema {
+                            let create: Option<String> = conn
+                                .query_row(
+                                    "SELECT sql FROM sqlite_master WHERE type = 'table' AND name = ?1",
+                                    [table],
+                                    |row| row.get(0),
+                                )
+                                .ok();
+                            if let Some(create) = create {
+                                let statement = format!(
+                                    "DROP TABLE IF EXISTS \"{escaped}\";\n{create};\n\n"
+                                );
+                                write_std(&mut file, statement.as_bytes(), &mut bytes)?;
+                            }
+                        }
+                        if include_data {
+                            let sql = format!("SELECT * FROM \"{escaped}\"");
+                            let mut stmt = conn.prepare(&sql).map_err(|error| {
+                                ToolErrorDto::new("dbQuery", error.to_string())
+                            })?;
+                            let columns = stmt
+                                .column_names()
+                                .map(|name| format!("\"{}\"", name.replace('"', "\"\"")))
+                                .collect::<Vec<_>>();
+                            let column_list = columns.join(", ");
+                            let mut query = stmt.query([]).map_err(|error| {
+                                ToolErrorDto::new("dbQuery", error.to_string())
+                            })?;
+                            while let Some(row) = query.next().map_err(|error| {
+                                ToolErrorDto::new("dbQuery", error.to_string())
+                            })? {
+                                let values = (0..columns.len())
+                                    .map(|index| {
+                                        row.get_ref(index)
+                                            .map(sqlite_sql_literal)
+                                            .unwrap_or_else(|_| "NULL".to_owned())
+                                    })
+                                    .collect::<Vec<_>>()
+                                    .join(", ");
+                                let statement = format!(
+                                    "INSERT INTO \"{escaped}\" ({column_list}) VALUES ({values});\n"
+                                );
+                                write_std(&mut file, statement.as_bytes(), &mut bytes)?;
+                                rows += 1;
+                            }
+                        }
+                    }
+                    file.flush()
+                        .map_err(|error| ToolErrorDto::new("fsWriteFailed", error.to_string()))?;
+                    Ok::<DbExportResultDto, ToolErrorDto>(DbExportResultDto {
+                        file_path,
+                        tables,
+                        rows,
+                        bytes,
+                        elapsed_ms: elapsed(started),
+                    })
+                })
+                .await
+                .map_err(|error| ToolErrorDto::new("dbExport", error.to_string()))?
+            }
+        }
+    }
+
+    pub async fn import_sql(&self, input: DbImportInput) -> ToolResult<DbImportResultDto> {
+        let metadata = tokio::fs::metadata(&input.file_path)
+            .await
+            .map_err(|error| ToolErrorDto::new("fsReadFailed", error.to_string()))?;
+        if metadata.len() > 100 * 1024 * 1024 {
+            return Err(ToolErrorDto::new(
+                "dbImportTooLarge",
+                "SQL file exceeds the 100 MB limit",
+            ));
+        }
+        let bytes = tokio::fs::read(&input.file_path)
+            .await
+            .map_err(|error| ToolErrorDto::new("fsReadFailed", error.to_string()))?;
+        let text = String::from_utf8_lossy(&bytes).into_owned();
+        let statements = split_sql_statements(&text, true);
+        if statements.is_empty() {
+            return Err(ToolErrorDto::new(
+                "dbImportEmpty",
+                "No SQL statements found",
+            ));
+        }
+        let session = self.session(&input.session_id)?;
+        let started = Instant::now();
+        let mut executed = 0u64;
+        let mut failed = 0u64;
+        let mut errors = Vec::new();
+        match &session.driver {
+            DbDriver::MySql(mysql) => {
+                let mut conn = mysql.conn.lock().await;
+                if let Some(database) = input
+                    .database
+                    .as_deref()
+                    .map(str::trim)
+                    .filter(|value| !value.is_empty())
+                {
+                    use_database(&mut conn, database).await?;
+                }
+                for statement in statements {
+                    match conn.query_drop(statement).await {
+                        Ok(()) => executed += 1,
+                        Err(error) => {
+                            failed += 1;
+                            if errors.len() < 20 {
+                                errors.push(error.to_string());
+                            }
+                            if input.stop_on_error {
+                                break;
+                            }
+                        }
+                    }
+                }
+            }
+            DbDriver::Sqlite(sqlite) => {
+                let conn = sqlite.conn.clone();
+                let stop_on_error = input.stop_on_error;
+                let result = tokio::task::spawn_blocking(move || {
+                    let conn = conn.lock().unwrap_or_else(|poison| poison.into_inner());
+                    let mut executed = 0u64;
+                    let mut failed = 0u64;
+                    let mut errors = Vec::new();
+                    for statement in statements {
+                        match conn.execute_batch(&statement) {
+                            Ok(()) => executed += 1,
+                            Err(error) => {
+                                failed += 1;
+                                if errors.len() < 20 {
+                                    errors.push(error.to_string());
+                                }
+                                if stop_on_error {
+                                    break;
+                                }
+                            }
+                        }
+                    }
+                    (executed, failed, errors)
+                })
+                .await
+                .map_err(|error| ToolErrorDto::new("dbImport", error.to_string()))?;
+                executed = result.0;
+                failed = result.1;
+                errors = result.2;
+            }
+        }
+        Ok(DbImportResultDto {
+            executed,
+            failed,
+            errors,
+            elapsed_ms: elapsed(started),
+        })
     }
 
     fn session(&self, session_id: &str) -> ToolResult<Arc<DbRuntime>> {
@@ -449,6 +1161,7 @@ async fn mysql_query(
             elapsed_ms: elapsed(started),
             truncated: false,
             statement_kind: kind,
+            total_rows: None,
         });
     }
     let mut rows = Vec::new();
@@ -478,6 +1191,7 @@ async fn mysql_query(
         elapsed_ms: elapsed(started),
         truncated,
         statement_kind: kind,
+        total_rows: None,
     })
 }
 
@@ -625,6 +1339,7 @@ fn sqlite_query(
             elapsed_ms: elapsed(started),
             truncated: false,
             statement_kind: kind,
+            total_rows: None,
         });
     }
     let columns: Vec<DbColumnMetaDto> = stmt
@@ -664,6 +1379,7 @@ fn sqlite_query(
         elapsed_ms: elapsed(started),
         truncated,
         statement_kind: kind,
+        total_rows: None,
     })
 }
 
@@ -739,8 +1455,436 @@ fn now_ms() -> u64 {
         .unwrap_or(0)
 }
 
+async fn mysql_table_meta(
+    conn: &mut Conn,
+    database: &str,
+    table: &str,
+) -> ToolResult<Vec<DbColumnDefDto>> {
+    let sql = format!(
+        "SHOW FULL COLUMNS FROM {}.{}",
+        quote_mysql(database),
+        quote_mysql(table)
+    );
+    let mut result = conn
+        .query_iter(sql)
+        .await
+        .map_err(|error| ToolErrorDto::new("dbQuery", error.to_string()))?;
+    let mut columns = Vec::new();
+    while let Some(row) = result
+        .next()
+        .await
+        .map_err(|error| ToolErrorDto::new("dbQuery", error.to_string()))?
+    {
+        columns.push(DbColumnDefDto {
+            name: row.get::<String, _>(0).unwrap_or_default(),
+            data_type: row.get::<String, _>(1).unwrap_or_default(),
+            nullable: row
+                .get::<String, _>(3)
+                .map(|value| value.eq_ignore_ascii_case("YES"))
+                .unwrap_or(false),
+            primary_key: row
+                .get::<String, _>(4)
+                .map(|value| value.eq_ignore_ascii_case("PRI"))
+                .unwrap_or(false),
+            default_value: row.get::<Option<String>, _>(5).flatten(),
+            extra: row.get::<Option<String>, _>(6).flatten(),
+        });
+    }
+    Ok(columns)
+}
+
+fn sqlite_table_meta(conn: &Connection, table: &str) -> ToolResult<DbTableMetaDto> {
+    let escaped = table.replace('"', "\"\"");
+    let mut stmt = conn
+        .prepare(&format!("PRAGMA table_info(\"{escaped}\")"))
+        .map_err(|error| ToolErrorDto::new("dbQuery", error.to_string()))?;
+    let mut rows = stmt
+        .query([])
+        .map_err(|error| ToolErrorDto::new("dbQuery", error.to_string()))?;
+    let mut columns = Vec::new();
+    while let Some(row) = rows
+        .next()
+        .map_err(|error| ToolErrorDto::new("dbQuery", error.to_string()))?
+    {
+        let data_type: String = row.get(2).unwrap_or_default();
+        let not_null: i64 = row.get(3).unwrap_or(0);
+        let primary: i64 = row.get(5).unwrap_or(0);
+        let default_value = row.get_ref(4).ok().and_then(sqlite_default_text);
+        columns.push(DbColumnDefDto {
+            name: row.get::<_, String>(1).unwrap_or_default(),
+            data_type: if data_type.is_empty() {
+                "ANY".to_owned()
+            } else {
+                data_type
+            },
+            nullable: not_null == 0,
+            primary_key: primary > 0,
+            default_value,
+            extra: None,
+        });
+    }
+    let primary_keys = columns
+        .iter()
+        .filter(|column| column.primary_key)
+        .map(|column| column.name.clone())
+        .collect();
+    Ok(DbTableMetaDto {
+        database: None,
+        table: table.to_owned(),
+        columns,
+        primary_keys,
+    })
+}
+
+fn sqlite_default_text(value: ValueRef<'_>) -> Option<String> {
+    match value {
+        ValueRef::Null => None,
+        ValueRef::Integer(value) => Some(value.to_string()),
+        ValueRef::Real(value) => Some(value.to_string()),
+        ValueRef::Text(value) => Some(String::from_utf8_lossy(value).into_owned()),
+        ValueRef::Blob(value) => Some(hex::encode_upper(value)),
+    }
+}
+
+fn mysql_value(value: Option<&str>) -> MyValue {
+    match value {
+        Some(text) => MyValue::Bytes(text.as_bytes().to_vec()),
+        None => MyValue::NULL,
+    }
+}
+
+fn sqlite_value(value: Option<&str>) -> SqlValue {
+    match value {
+        Some(text) => SqlValue::Text(text.to_owned()),
+        None => SqlValue::Null,
+    }
+}
+
+fn compare_columns(source: &[DbColumnDefDto], target: &[DbColumnDefDto]) -> Vec<String> {
+    let source_map: BTreeMap<&str, &DbColumnDefDto> = source
+        .iter()
+        .map(|column| (column.name.as_str(), column))
+        .collect();
+    let target_map: BTreeMap<&str, &DbColumnDefDto> = target
+        .iter()
+        .map(|column| (column.name.as_str(), column))
+        .collect();
+    let names: BTreeSet<&str> = source_map
+        .keys()
+        .chain(target_map.keys())
+        .copied()
+        .collect();
+    let mut changes = Vec::new();
+    for name in names {
+        match (source_map.get(name), target_map.get(name)) {
+            (Some(_), None) => changes.push(format!("{name}: only in source")),
+            (None, Some(_)) => changes.push(format!("{name}: only in target")),
+            (Some(source), Some(target)) => {
+                if source.data_type != target.data_type {
+                    changes.push(format!(
+                        "{name}: type {} -> {}",
+                        source.data_type, target.data_type
+                    ));
+                }
+                if source.nullable != target.nullable {
+                    changes.push(format!(
+                        "{name}: nullable {} -> {}",
+                        source.nullable, target.nullable
+                    ));
+                }
+                if source.primary_key != target.primary_key {
+                    changes.push(format!(
+                        "{name}: primary key {} -> {}",
+                        source.primary_key, target.primary_key
+                    ));
+                }
+                if source.default_value != target.default_value {
+                    changes.push(format!(
+                        "{name}: default {:?} -> {:?}",
+                        source.default_value, target.default_value
+                    ));
+                }
+                if source.extra != target.extra {
+                    changes.push(format!(
+                        "{name}: extra {:?} -> {:?}",
+                        source.extra, target.extra
+                    ));
+                }
+            }
+            (None, None) => {}
+        }
+    }
+    changes
+}
+
+fn union_columns(source: &[DbColumnMetaDto], target: &[DbColumnMetaDto]) -> Vec<String> {
+    let mut names: Vec<String> = source.iter().map(|column| column.name.clone()).collect();
+    for column in target {
+        if !names.iter().any(|name| name == &column.name) {
+            names.push(column.name.clone());
+        }
+    }
+    names
+}
+
+fn key_indices(columns: &[DbColumnMetaDto], keys: &[String]) -> ToolResult<Vec<usize>> {
+    keys.iter()
+        .map(|key| {
+            columns
+                .iter()
+                .position(|column| &column.name == key)
+                .ok_or_else(|| {
+                    ToolErrorDto::new("dbCompareColumnMissing", format!("Missing column {key}"))
+                })
+        })
+        .collect()
+}
+
+fn rows_by_key(
+    rows: &[Vec<DbCellDto>],
+    columns: &[DbColumnMetaDto],
+    union: &[String],
+    key_indices: &[usize],
+) -> BTreeMap<String, Vec<DbCellDto>> {
+    let index_by_name: BTreeMap<&str, usize> = columns
+        .iter()
+        .enumerate()
+        .map(|(index, column)| (column.name.as_str(), index))
+        .collect();
+    let mut map = BTreeMap::new();
+    for row in rows {
+        let key = key_indices
+            .iter()
+            .map(|index| {
+                row.get(*index)
+                    .and_then(|cell| cell.text.clone())
+                    .unwrap_or_else(|| "NULL".to_owned())
+            })
+            .collect::<Vec<_>>()
+            .join("\u{1f}");
+        let normalized = union
+            .iter()
+            .map(|name| {
+                index_by_name
+                    .get(name.as_str())
+                    .and_then(|index| row.get(*index).cloned())
+                    .unwrap_or(DbCellDto {
+                        text: None,
+                        kind: "null".to_owned(),
+                    })
+            })
+            .collect();
+        map.insert(key, normalized);
+    }
+    map
+}
+
+fn compare_cells(
+    columns: &[String],
+    source: &[DbCellDto],
+    target: &[DbCellDto],
+) -> Vec<DbCellChangeDto> {
+    let mut changes = Vec::new();
+    for (index, name) in columns.iter().enumerate() {
+        let source_cell = source.get(index).cloned().unwrap_or(DbCellDto {
+            text: None,
+            kind: "null".to_owned(),
+        });
+        let target_cell = target.get(index).cloned().unwrap_or(DbCellDto {
+            text: None,
+            kind: "null".to_owned(),
+        });
+        if source_cell.text != target_cell.text {
+            changes.push(DbCellChangeDto {
+                column: name.clone(),
+                source: source_cell,
+                target: target_cell,
+            });
+        }
+    }
+    changes
+}
+
+fn display_key(row: &[DbCellDto], columns: &[String], keys: &[String]) -> String {
+    keys.iter()
+        .map(|key| {
+            columns
+                .iter()
+                .position(|column| column == key)
+                .and_then(|index| row.get(index))
+                .and_then(|cell| cell.text.clone())
+                .unwrap_or_else(|| "NULL".to_owned())
+        })
+        .collect::<Vec<_>>()
+        .join(" | ")
+}
+
+async fn write_bytes(file: &mut tokio::fs::File, data: &[u8], bytes: &mut u64) -> ToolResult<()> {
+    file.write_all(data)
+        .await
+        .map_err(|error| ToolErrorDto::new("fsWriteFailed", error.to_string()))?;
+    *bytes += data.len() as u64;
+    Ok(())
+}
+
+fn write_std(file: &mut std::fs::File, data: &[u8], bytes: &mut u64) -> ToolResult<()> {
+    file.write_all(data)
+        .map_err(|error| ToolErrorDto::new("fsWriteFailed", error.to_string()))?;
+    *bytes += data.len() as u64;
+    Ok(())
+}
+
+fn sqlite_table_names(conn: &Connection) -> ToolResult<Vec<String>> {
+    let mut stmt = conn
+        .prepare(
+            "SELECT name FROM sqlite_master \
+             WHERE type = 'table' AND name NOT LIKE 'sqlite_%' ORDER BY name",
+        )
+        .map_err(|error| ToolErrorDto::new("dbQuery", error.to_string()))?;
+    let mut rows = stmt
+        .query([])
+        .map_err(|error| ToolErrorDto::new("dbQuery", error.to_string()))?;
+    let mut names = Vec::new();
+    while let Some(row) = rows
+        .next()
+        .map_err(|error| ToolErrorDto::new("dbQuery", error.to_string()))?
+    {
+        names.push(row.get::<_, String>(0).unwrap_or_default());
+    }
+    Ok(names)
+}
+
+fn quote_sql_string(value: &str, mysql: bool) -> String {
+    let escaped = if mysql {
+        value.replace('\\', "\\\\").replace('\'', "''")
+    } else {
+        value.replace('\'', "''")
+    };
+    format!("'{escaped}'")
+}
+
+fn mysql_sql_literal(value: Option<&MyValue>, column: &Column) -> String {
+    match value {
+        None | Some(MyValue::NULL) => "NULL".to_owned(),
+        Some(MyValue::Int(value)) => value.to_string(),
+        Some(MyValue::UInt(value)) => value.to_string(),
+        Some(MyValue::Float(value)) => value.to_string(),
+        Some(MyValue::Double(value)) => value.to_string(),
+        Some(MyValue::Date(year, month, day, hour, minute, second, micros)) => quote_sql_string(
+            &format!(
+                "{year:04}-{month:02}-{day:02} {hour:02}:{minute:02}:{second:02}{}",
+                if *micros > 0 {
+                    format!(".{micros:06}")
+                } else {
+                    String::new()
+                }
+            ),
+            true,
+        ),
+        Some(MyValue::Time(negative, days, hours, minutes, seconds, micros)) => quote_sql_string(
+            &format!(
+                "{}{days:02} {hours:02}:{minutes:02}:{seconds:02}{}",
+                if *negative { "-" } else { "" },
+                if *micros > 0 {
+                    format!(".{micros:06}")
+                } else {
+                    String::new()
+                }
+            ),
+            true,
+        ),
+        Some(MyValue::Bytes(bytes)) => {
+            if mysql_bytes_kind(column) == "bytes" {
+                format!("X'{}'", hex::encode_upper(bytes))
+            } else {
+                quote_sql_string(&String::from_utf8_lossy(bytes), true)
+            }
+        }
+    }
+}
+
+fn sqlite_sql_literal(value: ValueRef<'_>) -> String {
+    match value {
+        ValueRef::Null => "NULL".to_owned(),
+        ValueRef::Integer(value) => value.to_string(),
+        ValueRef::Real(value) => value.to_string(),
+        ValueRef::Text(value) => quote_sql_string(&String::from_utf8_lossy(value), false),
+        ValueRef::Blob(value) => format!("X'{}'", hex::encode_upper(value)),
+    }
+}
+
+fn split_sql_statements(sql: &str, mysql: bool) -> Vec<String> {
+    let mut statements = Vec::new();
+    let mut current = String::new();
+    let mut chars = sql.chars().peekable();
+    let mut quote: Option<char> = None;
+    let mut line_comment = false;
+    let mut block_comment = false;
+    while let Some(character) = chars.next() {
+        if line_comment {
+            if character == '\n' {
+                line_comment = false;
+                current.push('\n');
+            }
+            continue;
+        }
+        if block_comment {
+            if character == '*' && chars.peek() == Some(&'/') {
+                chars.next();
+                block_comment = false;
+            }
+            continue;
+        }
+        if let Some(active_quote) = quote {
+            current.push(character);
+            if mysql && character == '\\' && active_quote != '`' {
+                if let Some(next) = chars.next() {
+                    current.push(next);
+                }
+            } else if character == active_quote {
+                quote = None;
+            }
+            continue;
+        }
+        if character == '\'' || character == '"' || character == '`' {
+            quote = Some(character);
+            current.push(character);
+            continue;
+        }
+        if character == '-' && chars.peek() == Some(&'-') {
+            chars.next();
+            line_comment = true;
+            continue;
+        }
+        if mysql && character == '#' {
+            line_comment = true;
+            continue;
+        }
+        if character == '/' && chars.peek() == Some(&'*') {
+            chars.next();
+            block_comment = true;
+            continue;
+        }
+        if character == ';' {
+            let trimmed = current.trim();
+            if !trimmed.is_empty() {
+                statements.push(trimmed.to_owned());
+            }
+            current.clear();
+            continue;
+        }
+        current.push(character);
+    }
+    let trimmed = current.trim();
+    if !trimmed.is_empty() {
+        statements.push(trimmed.to_owned());
+    }
+    statements
+}
+
 #[cfg(test)]
 mod tests {
+    use super::super::model::DbUpdateValueInput;
     use super::*;
     use rusqlite::Connection;
 
@@ -832,6 +1976,165 @@ mod tests {
             }
         }
         assert!(manager.disconnect(&state.session_id).await);
+    }
+
+    #[tokio::test]
+    async fn sqlite_edits_exports_imports_and_compares() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let source_path = dir.path().join("source.db");
+        let target_path = dir.path().join("target.db");
+        {
+            let conn = Connection::open(&source_path).expect("source");
+            conn.execute_batch(
+                "CREATE TABLE items (id INTEGER PRIMARY KEY, name TEXT, price REAL);
+                 INSERT INTO items VALUES (1, 'alpha', 1.5);
+                 INSERT INTO items VALUES (2, 'beta', 2.5);",
+            )
+            .expect("seed source");
+        }
+        {
+            let conn = Connection::open(&target_path).expect("target");
+            conn.execute_batch(
+                "CREATE TABLE items (id INTEGER PRIMARY KEY, name TEXT, price REAL, note TEXT);
+                 INSERT INTO items VALUES (1, 'alpha', 1.5, 'same');
+                 INSERT INTO items VALUES (3, 'gamma', 3.5, 'target');",
+            )
+            .expect("seed target");
+        }
+        let manager = DatabaseManager::new();
+        let source = manager
+            .connect(DbConnectInput {
+                engine: "sqlite".to_owned(),
+                name: None,
+                host: String::new(),
+                port: 0,
+                username: String::new(),
+                password: None,
+                database: String::new(),
+                file_path: source_path.to_string_lossy().into_owned(),
+                create: false,
+                tls: false,
+                timeout_ms: 5000,
+            })
+            .await
+            .expect("connect source");
+        let target = manager
+            .connect(DbConnectInput {
+                engine: "sqlite".to_owned(),
+                name: None,
+                host: String::new(),
+                port: 0,
+                username: String::new(),
+                password: None,
+                database: String::new(),
+                file_path: target_path.to_string_lossy().into_owned(),
+                create: false,
+                tls: false,
+                timeout_ms: 5000,
+            })
+            .await
+            .expect("connect target");
+
+        let meta = manager
+            .table_meta(&source.session_id, Some("main".to_owned()), "items")
+            .await
+            .expect("meta");
+        assert_eq!(meta.primary_keys, vec!["id".to_owned()]);
+
+        let updated = manager
+            .update_row(DbUpdateRowInput {
+                session_id: source.session_id.clone(),
+                database: Some("main".to_owned()),
+                table: "items".to_owned(),
+                primary_keys: vec![DbUpdateValueInput {
+                    column: "id".to_owned(),
+                    value: Some("1".to_owned()),
+                }],
+                changes: vec![DbUpdateValueInput {
+                    column: "name".to_owned(),
+                    value: Some("alpha-edited".to_owned()),
+                }],
+            })
+            .await
+            .expect("update");
+        assert_eq!(updated.rows_affected, 1);
+        let data = manager
+            .table_data(DbTableDataInput {
+                session_id: source.session_id.clone(),
+                database: Some("main".to_owned()),
+                table: "items".to_owned(),
+                limit: 10,
+                offset: 0,
+            })
+            .await
+            .expect("data");
+        assert_eq!(data.rows[0][1].text.as_deref(), Some("alpha-edited"));
+        assert_eq!(data.total_rows, Some(2));
+
+        let export_path = dir.path().join("dump.sql");
+        let exported = manager
+            .export_sql(DbExportInput {
+                session_id: source.session_id.clone(),
+                database: Some("main".to_owned()),
+                tables: Vec::new(),
+                include_schema: true,
+                include_data: true,
+                file_path: export_path.to_string_lossy().into_owned(),
+            })
+            .await
+            .expect("export");
+        assert!(exported.rows >= 2);
+        let dump = std::fs::read_to_string(&export_path).expect("dump");
+        assert!(dump.contains("CREATE TABLE"));
+        assert!(dump.contains("INSERT INTO"));
+
+        let import_path = dir.path().join("import.sql");
+        std::fs::write(
+            &import_path,
+            "CREATE TABLE imported (id INTEGER PRIMARY KEY, value TEXT);
+INSERT INTO imported VALUES (1, 'x');
+",
+        )
+        .expect("write import");
+        let imported = manager
+            .import_sql(DbImportInput {
+                session_id: target.session_id.clone(),
+                database: Some("main".to_owned()),
+                file_path: import_path.to_string_lossy().into_owned(),
+                stop_on_error: true,
+            })
+            .await
+            .expect("import");
+        assert_eq!(imported.executed, 2);
+        assert_eq!(imported.failed, 0);
+
+        let structure = manager
+            .compare_structure(DbCompareInput {
+                source_session_id: source.session_id.clone(),
+                source_database: Some("main".to_owned()),
+                target_session_id: target.session_id.clone(),
+                target_database: Some("main".to_owned()),
+            })
+            .await
+            .expect("structure");
+        assert!(structure.summary.changed >= 1);
+        assert!(structure.summary.missing_source >= 1);
+
+        let compared = manager
+            .compare_data(DbDataCompareInput {
+                source_session_id: source.session_id.clone(),
+                source_database: Some("main".to_owned()),
+                source_table: "items".to_owned(),
+                target_session_id: target.session_id.clone(),
+                target_database: Some("main".to_owned()),
+                target_table: "items".to_owned(),
+                limit: 100,
+            })
+            .await
+            .expect("compare data");
+        assert_eq!(compared.summary.changed, 1);
+        assert_eq!(compared.summary.missing_source, 1);
+        assert_eq!(compared.summary.missing_target, 1);
     }
 
     #[tokio::test]

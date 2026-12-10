@@ -252,6 +252,12 @@ pub fn run() {
             tools::commands::tool_db_tables,
             tools::commands::tool_db_query,
             tools::commands::tool_db_table_data,
+            tools::commands::tool_db_table_meta,
+            tools::commands::tool_db_update_row,
+            tools::commands::tool_db_compare_structure,
+            tools::commands::tool_db_compare_data,
+            tools::commands::tool_db_export_sql,
+            tools::commands::tool_db_import_sql,
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");

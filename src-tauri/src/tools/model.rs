@@ -1252,6 +1252,8 @@ pub struct DbQueryResultDto {
     pub truncated: bool,
     /// "select", "write" or "other"
     pub statement_kind: String,
+    /// Exact row count for table browsing; None for arbitrary SQL.
+    pub total_rows: Option<u64>,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -1286,4 +1288,185 @@ pub struct DbTableDataInput {
 
 fn default_db_page_size() -> u32 {
     100
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DbColumnDefDto {
+    pub name: String,
+    pub data_type: String,
+    pub nullable: bool,
+    pub primary_key: bool,
+    pub default_value: Option<String>,
+    pub extra: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DbTableMetaDto {
+    pub database: Option<String>,
+    pub table: String,
+    pub columns: Vec<DbColumnDefDto>,
+    pub primary_keys: Vec<String>,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DbUpdateValueInput {
+    pub column: String,
+    #[serde(default)]
+    pub value: Option<String>,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DbUpdateRowInput {
+    pub session_id: String,
+    #[serde(default)]
+    pub database: Option<String>,
+    pub table: String,
+    pub primary_keys: Vec<DbUpdateValueInput>,
+    pub changes: Vec<DbUpdateValueInput>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DbUpdateRowResultDto {
+    pub rows_affected: u64,
+    pub elapsed_ms: f64,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DbCompareInput {
+    pub source_session_id: String,
+    #[serde(default)]
+    pub source_database: Option<String>,
+    pub target_session_id: String,
+    #[serde(default)]
+    pub target_database: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DbCompareSummaryDto {
+    pub same: u32,
+    pub changed: u32,
+    pub missing_source: u32,
+    pub missing_target: u32,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DbStructureTableDiffDto {
+    pub table: String,
+    /// "same", "changed", "missingSource" or "missingTarget"
+    pub status: String,
+    pub source: Option<Vec<DbColumnDefDto>>,
+    pub target: Option<Vec<DbColumnDefDto>>,
+    pub changes: Vec<String>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DbStructureCompareResultDto {
+    pub source: String,
+    pub target: String,
+    pub tables: Vec<DbStructureTableDiffDto>,
+    pub summary: DbCompareSummaryDto,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DbDataCompareInput {
+    pub source_session_id: String,
+    #[serde(default)]
+    pub source_database: Option<String>,
+    pub source_table: String,
+    pub target_session_id: String,
+    #[serde(default)]
+    pub target_database: Option<String>,
+    pub target_table: String,
+    #[serde(default = "default_db_compare_limit")]
+    pub limit: u32,
+}
+
+fn default_db_compare_limit() -> u32 {
+    5000
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DbCellChangeDto {
+    pub column: String,
+    pub source: DbCellDto,
+    pub target: DbCellDto,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DbDataRowDiffDto {
+    pub key: String,
+    /// "added", "removed" or "changed"
+    pub status: String,
+    pub source: Option<Vec<DbCellDto>>,
+    pub target: Option<Vec<DbCellDto>>,
+    pub changes: Vec<DbCellChangeDto>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DbDataCompareResultDto {
+    pub source_table: String,
+    pub target_table: String,
+    pub columns: Vec<String>,
+    pub primary_keys: Vec<String>,
+    pub rows: Vec<DbDataRowDiffDto>,
+    pub summary: DbCompareSummaryDto,
+    pub truncated: bool,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DbExportInput {
+    pub session_id: String,
+    #[serde(default)]
+    pub database: Option<String>,
+    #[serde(default)]
+    pub tables: Vec<String>,
+    #[serde(default = "default_true")]
+    pub include_schema: bool,
+    #[serde(default = "default_true")]
+    pub include_data: bool,
+    pub file_path: String,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DbExportResultDto {
+    pub file_path: String,
+    pub tables: Vec<String>,
+    pub rows: u64,
+    pub bytes: u64,
+    pub elapsed_ms: f64,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DbImportInput {
+    pub session_id: String,
+    #[serde(default)]
+    pub database: Option<String>,
+    pub file_path: String,
+    #[serde(default = "default_true")]
+    pub stop_on_error: bool,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DbImportResultDto {
+    pub executed: u64,
+    pub failed: u64,
+    pub errors: Vec<String>,
+    pub elapsed_ms: f64,
 }

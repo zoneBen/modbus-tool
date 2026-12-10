@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { Check, Copy } from "@lucide/vue";
-import { computed, ref } from "vue";
+import { computed, ref, watch } from "vue";
 import { useI18n } from "vue-i18n";
 import { toast } from "vue-sonner";
 import { copyText } from "@/lib/clipboard";
@@ -11,12 +11,33 @@ const props = withDefaults(
     result: DbQueryResult | null;
     loading?: boolean;
     emptyLabel?: string;
+    editable?: boolean;
+    primaryKeys?: string[];
+    showTruncated?: boolean;
   }>(),
-  { loading: false, emptyLabel: "" },
+  {
+    loading: false,
+    emptyLabel: "",
+    editable: false,
+    primaryKeys: () => [],
+    showTruncated: true,
+  },
 );
+
+const emit = defineEmits<{
+  (
+    event: "edit",
+    payload: { rowIndex: number; column: string; value: string | null; row: DbCell[] },
+  ): void;
+  (
+    event: "contextmenu",
+    payload: { event: MouseEvent; rowIndex: number; columnIndex: number },
+  ): void;
+}>();
 
 const { t } = useI18n();
 const copied = ref<string | null>(null);
+const editing = ref<{ row: number; column: number; value: string } | null>(null);
 let timer: ReturnType<typeof setTimeout> | null = null;
 
 const cellTone: Record<string, string> = {
@@ -33,6 +54,7 @@ const cellTone: Record<string, string> = {
 
 const rows = computed(() => props.result?.rows ?? []);
 const columns = computed(() => props.result?.columns ?? []);
+const numericKinds = new Set(["int", "float", "decimal"]);
 
 async function copyCell(cell: DbCell, rowIndex: number, columnIndex: number): Promise<void> {
   if (cell.text === null) return;
@@ -48,6 +70,67 @@ async function copyCell(cell: DbCell, rowIndex: number, columnIndex: number): Pr
     toast.error(t("tools.copyFailed"));
   }
 }
+
+async function startEdit(rowIndex: number, columnIndex: number, cell: DbCell): Promise<void> {
+  if (!props.editable || cell.kind === "bytes") return;
+  editing.value = {
+    row: rowIndex,
+    column: columnIndex,
+    value: cell.text ?? "",
+  };
+}
+
+function commitEdit(): void {
+  const current = editing.value;
+  if (!current) return;
+  const row = rows.value[current.row];
+  const column = columns.value[current.column];
+  const cell = row?.[current.column];
+  if (!row || !column || !cell) {
+    editing.value = null;
+    return;
+  }
+  const next = current.value;
+  if (cell.text === null && next === "") {
+    editing.value = null;
+    return;
+  }
+  if (cell.text === next) {
+    editing.value = null;
+    return;
+  }
+  editing.value = null;
+  emit("edit", {
+    rowIndex: current.row,
+    column: column.name,
+    value: next,
+    row,
+  });
+}
+
+function cancelEdit(): void {
+  editing.value = null;
+}
+
+function onDoubleClick(rowIndex: number, columnIndex: number, cell: DbCell): void {
+  if (props.editable) {
+    void startEdit(rowIndex, columnIndex, cell);
+  } else {
+    void copyCell(cell, rowIndex, columnIndex);
+  }
+}
+
+function onContextMenu(event: MouseEvent, rowIndex: number, columnIndex: number): void {
+  event.preventDefault();
+  emit("contextmenu", { event, rowIndex, columnIndex });
+}
+
+watch(
+  () => props.result,
+  () => {
+    editing.value = null;
+  },
+);
 </script>
 
 <template>
@@ -66,8 +149,15 @@ async function copyCell(cell: DbCell, rowIndex: number, columnIndex: number): Pr
       <span v-if="result.lastInsertId !== undefined" class="numeric text-signal">
         {{ t("database.lastInsertId", { id: result.lastInsertId }) }}
       </span>
-      <span v-if="result.truncated" class="text-warn">{{ t("database.truncated") }}</span>
-      <span class="ml-auto">{{ t("database.doubleClickCopy") }}</span>
+      <span v-if="showTruncated && result.truncated" class="text-warn">{{
+        t("database.truncated")
+      }}</span>
+      <span class="ml-auto">
+        {{ editable ? t("database.doubleClickEdit") : t("database.doubleClickCopy") }}
+      </span>
+      <span v-if="editable && !primaryKeys.length" class="text-warn">
+        {{ t("database.noPrimaryKey") }}
+      </span>
     </div>
 
     <div
@@ -105,7 +195,15 @@ async function copyCell(cell: DbCell, rowIndex: number, columnIndex: number): Pr
               :key="column.name"
               class="min-w-[120px] border-r border-hairline px-2 py-1.5 text-left font-medium last:border-r-0"
             >
-              <p class="text-[10.5px] text-foreground">{{ column.name }}</p>
+              <p class="flex items-center gap-1 text-[10.5px] text-foreground">
+                {{ column.name }}
+                <span
+                  v-if="primaryKeys.includes(column.name)"
+                  class="rounded border border-warn/25 bg-warn/10 px-1 text-[8px] text-warn"
+                >
+                  PK
+                </span>
+              </p>
               <p class="text-[8.5px] font-normal uppercase tracking-wide text-muted-foreground">
                 {{ column.dataType }}
               </p>
@@ -127,16 +225,35 @@ async function copyCell(cell: DbCell, rowIndex: number, columnIndex: number): Pr
               v-for="(cell, columnIndex) in row"
               :key="columnIndex"
               class="border-r border-hairline/60 px-2 py-1 last:border-r-0"
+              @contextmenu="onContextMenu($event, rowIndex, columnIndex)"
             >
-              <button
-                type="button"
-                class="group flex w-full items-center gap-1 text-left"
+              <div
+                v-if="editing?.row === rowIndex && editing.column === columnIndex"
+                class="min-w-[100px]"
+              >
+                <input
+                  autofocus
+                  v-model="editing.value"
+                  class="numeric w-full rounded border border-signal/50 bg-well px-1 py-0.5 text-[10.5px] text-foreground outline-none"
+                  :placeholder="cell.text === null ? 'NULL' : ''"
+                  @keydown.enter.prevent="commitEdit"
+                  @keydown.esc.prevent="cancelEdit"
+                  @blur="commitEdit"
+                />
+              </div>
+              <div
+                v-else
+                class="group flex w-full items-center gap-1"
+                :class="editable && cell.kind !== 'bytes' ? 'cursor-cell' : ''"
                 :title="cell.text ?? 'NULL'"
-                @dblclick="copyCell(cell, rowIndex, columnIndex)"
+                @dblclick="onDoubleClick(rowIndex, columnIndex, cell)"
               >
                 <span
-                  class="numeric block min-w-0 truncate text-[10.5px]"
-                  :class="cellTone[cell.kind] ?? 'text-foreground'"
+                  class="numeric block min-w-0 flex-1 truncate text-[10.5px]"
+                  :class="[
+                    cellTone[cell.kind] ?? 'text-foreground',
+                    numericKinds.has(cell.kind) ? 'text-right' : '',
+                  ]"
                 >
                   {{ cell.text === null ? "NULL" : cell.text }}
                 </span>
@@ -144,8 +261,16 @@ async function copyCell(cell: DbCell, rowIndex: number, columnIndex: number): Pr
                   v-if="copied === `${rowIndex}:${columnIndex}`"
                   class="size-2.5 shrink-0 text-signal"
                 />
-                <Copy v-else class="size-2.5 shrink-0 opacity-0 group-hover:opacity-40" />
-              </button>
+                <button
+                  v-else
+                  type="button"
+                  class="shrink-0 text-muted-foreground opacity-0 transition-opacity group-hover:opacity-60 hover:text-foreground"
+                  :title="t('database.copyCell')"
+                  @click.stop="copyCell(cell, rowIndex, columnIndex)"
+                >
+                  <Copy class="size-2.5" />
+                </button>
+              </div>
             </td>
           </tr>
         </tbody>

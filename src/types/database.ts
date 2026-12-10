@@ -55,6 +55,7 @@ export interface DbQueryResult {
   elapsedMs: number;
   truncated: boolean;
   statementKind: "select" | "write" | "other" | string;
+  totalRows?: number;
 }
 
 export interface DbQueryInput {
@@ -79,4 +80,132 @@ export interface DbTab {
   title: string;
   database?: string;
   table?: string;
+}
+
+export interface DbColumnDef {
+  name: string;
+  dataType: string;
+  nullable: boolean;
+  primaryKey: boolean;
+  defaultValue?: string;
+  extra?: string;
+}
+
+export interface DbTableMeta {
+  database?: string;
+  table: string;
+  columns: DbColumnDef[];
+  primaryKeys: string[];
+}
+
+export interface DbUpdateValueInput {
+  column: string;
+  value: string | null;
+}
+
+export interface DbUpdateRowInput {
+  sessionId: string;
+  database?: string;
+  table: string;
+  primaryKeys: DbUpdateValueInput[];
+  changes: DbUpdateValueInput[];
+}
+
+export interface DbUpdateRowResult {
+  rowsAffected: number;
+  elapsedMs: number;
+}
+
+export interface DbCompareSummary {
+  same: number;
+  changed: number;
+  missingSource: number;
+  missingTarget: number;
+}
+
+export interface DbStructureTableDiff {
+  table: string;
+  status: "same" | "changed" | "missingSource" | "missingTarget" | string;
+  source?: DbColumnDef[];
+  target?: DbColumnDef[];
+  changes: string[];
+}
+
+export interface DbStructureCompareResult {
+  source: string;
+  target: string;
+  tables: DbStructureTableDiff[];
+  summary: DbCompareSummary;
+}
+
+export interface DbCompareInput {
+  sourceSessionId: string;
+  sourceDatabase?: string;
+  targetSessionId: string;
+  targetDatabase?: string;
+}
+
+export interface DbDataCompareInput {
+  sourceSessionId: string;
+  sourceDatabase?: string;
+  sourceTable: string;
+  targetSessionId: string;
+  targetDatabase?: string;
+  targetTable: string;
+  limit: number;
+}
+
+export interface DbCellChange {
+  column: string;
+  source: DbCell;
+  target: DbCell;
+}
+
+export interface DbDataRowDiff {
+  key: string;
+  status: "added" | "removed" | "changed" | string;
+  source?: DbCell[];
+  target?: DbCell[];
+  changes: DbCellChange[];
+}
+
+export interface DbDataCompareResult {
+  sourceTable: string;
+  targetTable: string;
+  columns: string[];
+  primaryKeys: string[];
+  rows: DbDataRowDiff[];
+  summary: DbCompareSummary;
+  truncated: boolean;
+}
+
+export interface DbExportInput {
+  sessionId: string;
+  database?: string;
+  tables: string[];
+  includeSchema: boolean;
+  includeData: boolean;
+  filePath: string;
+}
+
+export interface DbExportResult {
+  filePath: string;
+  tables: string[];
+  rows: number;
+  bytes: number;
+  elapsedMs: number;
+}
+
+export interface DbImportInput {
+  sessionId: string;
+  database?: string;
+  filePath: string;
+  stopOnError: boolean;
+}
+
+export interface DbImportResult {
+  executed: number;
+  failed: number;
+  errors: string[];
+  elapsedMs: number;
 }
