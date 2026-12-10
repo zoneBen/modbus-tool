@@ -1,6 +1,6 @@
 use std::collections::BTreeMap;
 use std::sync::Arc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use modbus_core::frame;
 use modbus_core::simulator::{Simulator, SlaveUnit};
@@ -644,20 +644,23 @@ async fn reads_and_writes_over_real_tcp() {
         .read_once(&session.id, &bad_definition.id)
         .await
         .expect_err("missing slave must time out");
-    let mut error_snapshot = None;
-    for _ in 0..20 {
-        match tokio::time::timeout(Duration::from_secs(2), events.recv()).await {
+    let deadline = Instant::now() + Duration::from_secs(6);
+    let error_snapshot = loop {
+        let remaining = deadline.saturating_duration_since(Instant::now());
+        if remaining.is_zero() {
+            break None;
+        }
+        match tokio::time::timeout(remaining, events.recv()).await {
             Ok(Ok(AppEvent::SessionData(snapshot)))
                 if snapshot.definition_id == bad_definition.id && snapshot.error.is_some() =>
             {
-                error_snapshot = Some(snapshot);
-                break;
+                break Some(snapshot);
             }
             Ok(Ok(_)) => continue,
-            Ok(Err(_)) | Err(_) => break,
+            Ok(Err(_)) | Err(_) => break None,
         }
     }
-    let error_snapshot = error_snapshot.expect("error snapshot event");
+    .expect("error snapshot event");
     assert_eq!(error_snapshot.values.len(), 1);
     assert_eq!(error_snapshot.values[0].formatted, "—");
     assert_eq!(error_snapshot.values[0].numeric, None);
