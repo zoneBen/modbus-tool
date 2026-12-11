@@ -3,6 +3,10 @@ use tauri::{AppHandle, Manager, State};
 use crate::state::AppState;
 
 use super::dns;
+use super::file_diff::{
+    DiffCompareInput, DiffCompareResultDto, DiffPatchApplyInput, DiffPatchApplyResultDto,
+    DiffPatchCreateInput, DiffPatchCreateResultDto,
+};
 use super::fs_rename;
 use super::http_client;
 use super::md_pdf::{MdPdfInput, MdPdfResultDto};
@@ -21,10 +25,11 @@ use super::model::{
     SslCertResultDto, TelnetResultDto, TelnetTestInput, TextConvertInput, TextConvertResultDto,
     ToolErrorDto, ToolResult, TracerouteInput,
 };
+use super::screenshot::{self, ScreenshotCaptureDto};
 use super::telnet;
 use super::{
-    discovery, md_pdf, md_pdf_print, ports, public_ip, secrets, snmp, speedtest, ssh, ssh_mcp,
-    ssl_cert, text_codec,
+    discovery, file_diff, md_pdf, md_pdf_print, ports, public_ip, secrets, snmp, speedtest, ssh,
+    ssh_mcp, ssl_cert, text_codec,
 };
 
 #[tauri::command]
@@ -481,4 +486,29 @@ pub async fn tool_md_pdf(
     path: String,
 ) -> ToolResult<MdPdfResultDto> {
     md_pdf_print::export(&app, &input, &path).await
+}
+
+#[tauri::command]
+pub fn tool_screenshot_capture() -> ToolResult<ScreenshotCaptureDto> {
+    screenshot::capture()
+}
+
+#[tauri::command]
+pub fn tool_screenshot_copy(data_url: String) -> ToolResult<()> {
+    screenshot::copy_png(&data_url)
+}
+
+#[tauri::command]
+pub fn tool_diff_compare(input: DiffCompareInput) -> ToolResult<DiffCompareResultDto> {
+    file_diff::compare(input)
+}
+
+#[tauri::command]
+pub fn tool_diff_create_patch(input: DiffPatchCreateInput) -> ToolResult<DiffPatchCreateResultDto> {
+    file_diff::create_patch(input)
+}
+
+#[tauri::command]
+pub fn tool_diff_apply_patch(input: DiffPatchApplyInput) -> ToolResult<DiffPatchApplyResultDto> {
+    file_diff::apply_patch(input)
 }

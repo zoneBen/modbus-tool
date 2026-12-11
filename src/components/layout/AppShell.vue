@@ -10,6 +10,9 @@ import DatabaseWorkspace from "@/components/database/DatabaseWorkspace.vue";
 import SecurityToolsWorkspace from "@/components/tools/SecurityToolsWorkspace.vue";
 import SshWorkspace from "@/components/ssh/SshWorkspace.vue";
 import NetworkToolsWorkspace from "@/components/tools/NetworkToolsWorkspace.vue";
+import MqttTool from "@/components/tools/network/MqttTool.vue";
+import FileServerTool from "@/components/tools/network/FileServerTool.vue";
+import ScreenshotWorkspace from "@/components/screenshot/ScreenshotWorkspace.vue";
 import {
   AlertDialog,
   AlertDialogCancel,
@@ -70,7 +73,10 @@ type PageView =
   | "devTools"
   | "securityTools"
   | "ssh"
-  | "database";
+  | "database"
+  | "mqtt"
+  | "fileserver"
+  | "screenshot";
 const initialPage: PageView =
   initialPageParam === "net-tools"
     ? "networkTools"
@@ -82,9 +88,17 @@ const initialPage: PageView =
           ? "ssh"
           : initialPageParam === "database"
             ? "database"
-            : initialDialog === "network" || initialDialog === "scan" || initialDialog === "alerts"
-              ? initialDialog
-              : "workspace";
+            : initialPageParam === "mqtt"
+              ? "mqtt"
+              : initialPageParam === "fileserver"
+                ? "fileserver"
+                : initialPageParam === "screenshot"
+                  ? "screenshot"
+                  : initialDialog === "network" ||
+                      initialDialog === "scan" ||
+                      initialDialog === "alerts"
+                    ? initialDialog
+                    : "workspace";
 const page = ref<PageView>(initialPage);
 const newSessionOpen = ref(initialDialog === "session");
 const settingsOpen = ref(initialDialog === "settings");
@@ -107,6 +121,9 @@ const railView = computed<
   | "securityTools"
   | "ssh"
   | "database"
+  | "mqtt"
+  | "fileserver"
+  | "screenshot"
   | "settings"
   | "about"
 >(() => {
@@ -311,6 +328,9 @@ function startResize(event: PointerEvent): void {
         @open-security-tools="page = 'securityTools'"
         @open-ssh="page = 'ssh'"
         @open-database="page = 'database'"
+        @open-mqtt="page = 'mqtt'"
+        @open-fileserver="page = 'fileserver'"
+        @open-screenshot="page = 'screenshot'"
         @open-about="aboutOpen = true"
         @import-config="importConfig"
         @export-config="exportConfig"
@@ -367,6 +387,9 @@ function startResize(event: PointerEvent): void {
       <SecurityToolsWorkspace v-else-if="page === 'securityTools'" :initial-tool="initialTool" />
       <SshWorkspace v-else-if="page === 'ssh'" />
       <DatabaseWorkspace v-else-if="page === 'database'" />
+      <MqttTool v-else-if="page === 'mqtt'" />
+      <FileServerTool v-else-if="page === 'fileserver'" />
+      <ScreenshotWorkspace v-else-if="page === 'screenshot'" />
     </div>
 
     <NewSessionDialog v-model:open="newSessionOpen" />

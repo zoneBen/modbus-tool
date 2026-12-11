@@ -89,6 +89,13 @@ import type {
   TracerouteInput,
   MdPdfInput,
   MdPdfResult,
+  ScreenshotCapture,
+  DiffCompareInput,
+  DiffCompareResult,
+  DiffPatchCreateInput,
+  DiffPatchCreateResult,
+  DiffPatchApplyInput,
+  DiffPatchApplyResult,
 } from "@/types/tools";
 import { createDemoBridge } from "./demo-bridge";
 
@@ -178,6 +185,8 @@ function createTauriBridge(): IpcApi {
       return typeof path === "string" ? path : null;
     },
     readTextFile: (path: string) => invoke<string>("read_text_file", { path }),
+    saveBase64File: (path: string, data: string) =>
+      invoke<void>("save_base64_file", { path, data }),
     toolPingStart: (input: PingInput) => invoke<string>("tool_ping_start", { input }),
     toolLatencyStart: (input: ContinuousPingInput) =>
       invoke<string>("tool_latency_start", { input }),
@@ -255,6 +264,14 @@ function createTauriBridge(): IpcApi {
     toolMdPdfPreview: (input: MdPdfInput) => invoke<string>("tool_md_pdf_preview", { input }),
     toolMdPdf: (input: MdPdfInput, path: string) =>
       invoke<MdPdfResult>("tool_md_pdf", { input, path }),
+    toolScreenshotCapture: () => invoke<ScreenshotCapture>("tool_screenshot_capture"),
+    toolScreenshotCopy: (dataUrl: string) => invoke<void>("tool_screenshot_copy", { dataUrl }),
+    toolDiffCompare: (input: DiffCompareInput) =>
+      invoke<DiffCompareResult>("tool_diff_compare", { input }),
+    toolDiffCreatePatch: (input: DiffPatchCreateInput) =>
+      invoke<DiffPatchCreateResult>("tool_diff_create_patch", { input }),
+    toolDiffApplyPatch: (input: DiffPatchApplyInput) =>
+      invoke<DiffPatchApplyResult>("tool_diff_apply_patch", { input }),
     pickSavePath: async (suggestedName: string) => {
       const path = await save({ defaultPath: suggestedName });
       return typeof path === "string" ? path : null;

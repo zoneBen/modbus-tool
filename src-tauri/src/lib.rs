@@ -122,6 +122,7 @@ pub fn run() {
 
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
+        .plugin(tauri_plugin_global_shortcut::Builder::new().build())
         .manage(AppState {
             manager: state_manager,
             scans: state_scans,
@@ -174,6 +175,7 @@ pub fn run() {
             commands::app_info,
             commands::save_text_file,
             commands::read_text_file,
+            commands::save_base64_file,
             commands::workspace_get,
             commands::list_serial_ports,
             commands::session_create,
@@ -263,6 +265,11 @@ pub fn run() {
             tools::commands::secret_delete,
             tools::commands::tool_md_pdf_preview,
             tools::commands::tool_md_pdf,
+            tools::commands::tool_screenshot_capture,
+            tools::commands::tool_screenshot_copy,
+            tools::commands::tool_diff_compare,
+            tools::commands::tool_diff_create_patch,
+            tools::commands::tool_diff_apply_patch,
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");

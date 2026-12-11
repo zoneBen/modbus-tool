@@ -31,6 +31,19 @@ pub fn read_text_file(path: String) -> Result<String, String> {
 }
 
 #[tauri::command]
+pub fn save_base64_file(path: String, data: String) -> Result<(), String> {
+    use base64::Engine;
+    let payload = data
+        .split_once(',')
+        .map(|(_, value)| value)
+        .unwrap_or(&data);
+    let bytes = base64::engine::general_purpose::STANDARD
+        .decode(payload)
+        .map_err(|error| format!("解码文件内容失败：{error}"))?;
+    std::fs::write(&path, bytes).map_err(|error| format!("写入文件失败：{error}"))
+}
+
+#[tauri::command]
 pub fn app_info() -> AppInfo {
     AppInfo {
         name: "Modbus Tool".to_owned(),

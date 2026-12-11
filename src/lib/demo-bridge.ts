@@ -113,6 +113,13 @@ import type {
   TracerouteInput,
   MdPdfInput,
   MdPdfResult,
+  ScreenshotCapture,
+  DiffCompareInput,
+  DiffCompareResult,
+  DiffPatchCreateInput,
+  DiffPatchCreateResult,
+  DiffPatchApplyInput,
+  DiffPatchApplyResult,
 } from "@/types/tools";
 import { resolvePoints } from "./definition";
 import { formatFunctionCode, formatNumber, snapshotKey } from "./format";
@@ -3265,6 +3272,33 @@ connected
     throw new Error("PDF export requires the desktop application");
   }
 
+  async function saveBase64File(path: string, data: string): Promise<void> {
+    const anchor = document.createElement("a");
+    anchor.href = data.startsWith("data:") ? data : `data:application/octet-stream;base64,${data}`;
+    anchor.download = path.split(/[\\/]/).pop() || "download.bin";
+    anchor.click();
+  }
+
+  async function toolScreenshotCapture(): Promise<ScreenshotCapture> {
+    throw new Error("Screen capture requires the desktop application");
+  }
+
+  async function toolScreenshotCopy(_dataUrl: string): Promise<void> {
+    throw new Error("Screen capture requires the desktop application");
+  }
+
+  async function toolDiffCompare(_input: DiffCompareInput): Promise<DiffCompareResult> {
+    throw new Error("File comparison requires the desktop application");
+  }
+
+  async function toolDiffCreatePatch(_input: DiffPatchCreateInput): Promise<DiffPatchCreateResult> {
+    throw new Error("Patch creation requires the desktop application");
+  }
+
+  async function toolDiffApplyPatch(_input: DiffPatchApplyInput): Promise<DiffPatchApplyResult> {
+    throw new Error("Patch application requires the desktop application");
+  }
+
   async function on<K extends AppEventName>(
     event: K,
     handler: (payload: AppEventMap[K]) => void,
@@ -3362,6 +3396,12 @@ connected
     secretDelete,
     toolMdPdfPreview,
     toolMdPdf,
+    saveBase64File,
+    toolScreenshotCapture,
+    toolScreenshotCopy,
+    toolDiffCompare,
+    toolDiffCreatePatch,
+    toolDiffApplyPatch,
     pickSavePath,
     pickFile,
     pickDirectory,
