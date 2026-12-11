@@ -1,10 +1,11 @@
-use tauri::State;
+use tauri::{AppHandle, Manager, State};
 
 use crate::state::AppState;
 
 use super::dns;
 use super::fs_rename;
 use super::http_client;
+use super::md_pdf::{MdPdfInput, MdPdfResultDto};
 use super::model::{
     ArpCapabilitiesDto, ArpScanInput, ArpScanResultDto, ContinuousPingInput, DbCompareInput,
     DbConnectInput, DbConnectionStateDto, DbDataCompareInput, DbDataCompareResultDto,
@@ -21,7 +22,10 @@ use super::model::{
     ToolErrorDto, ToolResult, TracerouteInput,
 };
 use super::telnet;
-use super::{discovery, ports, public_ip, snmp, speedtest, ssh, ssh_mcp, ssl_cert, text_codec};
+use super::{
+    discovery, md_pdf, md_pdf_print, ports, public_ip, secrets, snmp, speedtest, ssh, ssh_mcp,
+    ssl_cert, text_codec,
+};
 
 #[tauri::command]
 pub async fn tool_dns_query(input: DnsQueryInput) -> ToolResult<DnsResultDto> {
@@ -436,4 +440,45 @@ pub async fn tool_db_import_sql(
     input: DbImportInput,
 ) -> ToolResult<DbImportResultDto> {
     state.database.import_sql(input).await
+}
+
+#[tauri::command]
+pub fn secret_save(app: AppHandle, key: String, value: String) -> ToolResult<()> {
+    let dir = app
+        .path()
+        .app_data_dir()
+        .map_err(|error| ToolErrorDto::new("secretStore", error.to_string()))?;
+    secrets::save(&dir, &key, &value)
+}
+
+#[tauri::command]
+pub fn secret_load(app: AppHandle, key: String) -> ToolResult<Option<String>> {
+    let dir = app
+        .path()
+        .app_data_dir()
+        .map_err(|error| ToolErrorDto::new("secretStore", error.to_string()))?;
+    secrets::load(&dir, &key)
+}
+
+#[tauri::command]
+pub fn secret_delete(app: AppHandle, key: String) -> ToolResult<()> {
+    let dir = app
+        .path()
+        .app_data_dir()
+        .map_err(|error| ToolErrorDto::new("secretStore", error.to_string()))?;
+    secrets::delete(&dir, &key)
+}
+
+#[tauri::command]
+pub fn tool_md_pdf_preview(input: MdPdfInput) -> ToolResult<String> {
+    Ok(md_pdf::render(&input))
+}
+
+#[tauri::command]
+pub async fn tool_md_pdf(
+    app: AppHandle,
+    input: MdPdfInput,
+    path: String,
+) -> ToolResult<MdPdfResultDto> {
+    md_pdf_print::export(&app, &input, &path).await
 }

@@ -99,6 +99,8 @@ import type {
   ToolEvent,
   ToolFileFilter,
   TracerouteInput,
+  MdPdfInput,
+  MdPdfResult,
 } from "./tools";
 
 export type AppEventName =
@@ -243,6 +245,11 @@ export interface IpcApi {
   toolDbCompareData(input: DbDataCompareInput): Promise<DbDataCompareResult>;
   toolDbExportSql(input: DbExportInput): Promise<DbExportResult>;
   toolDbImportSql(input: DbImportInput): Promise<DbImportResult>;
+  secretSave(key: string, value: string): Promise<void>;
+  secretLoad(key: string): Promise<string | null>;
+  secretDelete(key: string): Promise<void>;
+  toolMdPdfPreview(input: MdPdfInput): Promise<string>;
+  toolMdPdf(input: MdPdfInput, path: string): Promise<MdPdfResult>;
   pickSavePath(suggestedName: string): Promise<string | null>;
   toolSshExecute(input: SshInput): Promise<SshResult>;
   toolLanDiscovery(input: DiscoveryInput): Promise<DiscoveryResult>;

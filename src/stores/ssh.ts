@@ -19,6 +19,7 @@ export interface SshProfile {
   username: string;
   auth: "password" | "key";
   keyPath: string;
+  savePassword: boolean;
   cols: number;
   rows: number;
   followCwd: boolean;
@@ -44,6 +45,7 @@ export function defaultSshProfile(index: number): SshProfile {
     username: "root",
     auth: "password",
     keyPath: "",
+    savePassword: true,
     cols: 120,
     rows: 32,
     followCwd: false,
@@ -64,6 +66,7 @@ function sanitizeProfile(value: unknown): SshProfile | null {
     username: typeof value.username === "string" ? value.username : "root",
     auth: value.auth === "key" ? "key" : "password",
     keyPath: typeof value.keyPath === "string" ? value.keyPath : "",
+    savePassword: value.savePassword !== false,
     cols: typeof value.cols === "number" ? Math.min(500, Math.max(20, value.cols)) : 120,
     rows: typeof value.rows === "number" ? Math.min(300, Math.max(4, value.rows)) : 32,
     followCwd: value.followCwd === true,
@@ -165,6 +168,40 @@ export const useSshStore = defineStore("ssh", () => {
     }
   }
 
+  function credentialKey(profileId: string, kind: "password" | "passphrase"): string {
+    return `ssh:${profileId}:${kind}`;
+  }
+
+  async function hydrateSecrets(): Promise<void> {
+    for (const profile of profiles.value) {
+      if (!profile.savePassword) continue;
+      if (!passwords[profile.id]) {
+        const value = await ipc.secretLoad(credentialKey(profile.id, "password")).catch(() => null);
+        if (value) passwords[profile.id] = value;
+      }
+      if (!passphrases[profile.id]) {
+        const value = await ipc
+          .secretLoad(credentialKey(profile.id, "passphrase"))
+          .catch(() => null);
+        if (value) passphrases[profile.id] = value;
+      }
+    }
+  }
+
+  async function persistCredential(profileId: string): Promise<void> {
+    const profile = getProfile(profileId);
+    if (!profile) return;
+    const values: Array<["password" | "passphrase", string]> = [
+      ["password", passwords[profileId] ?? ""],
+      ["passphrase", passphrases[profileId] ?? ""],
+    ];
+    for (const [kind, value] of values) {
+      const key = credentialKey(profileId, kind);
+      if (profile.savePassword && value) await ipc.secretSave(key, value);
+      else await ipc.secretDelete(key);
+    }
+  }
+
   async function syncSessions(): Promise<void> {
     const states = await ipc.toolSshList();
     for (const state of states) {
@@ -193,6 +230,7 @@ export const useSshStore = defineStore("ssh", () => {
     await ipc.on("ssh:cwd", applyCwd);
     await ipc.on("ssh:transfer", applyTransfer);
     await syncSessions().catch(() => undefined);
+    await hydrateSecrets().catch(() => undefined);
   }
 
   function addProfile(): SshProfile {
@@ -215,6 +253,8 @@ export const useSshStore = defineStore("ssh", () => {
 
   async function removeProfile(profileId: string): Promise<void> {
     await disconnect(profileId).catch(() => undefined);
+    await ipc.secretDelete(credentialKey(profileId, "password")).catch(() => undefined);
+    await ipc.secretDelete(credentialKey(profileId, "passphrase")).catch(() => undefined);
     profiles.value = profiles.value.filter((profile) => profile.id !== profileId);
     delete statuses[profileId];
     delete details[profileId];
@@ -238,6 +278,16 @@ export const useSshStore = defineStore("ssh", () => {
     setStatus(profileId, "connecting");
     details[profileId] = null;
     try {
+      if (profile.savePassword && !passwords[profileId]) {
+        const saved = await ipc.secretLoad(credentialKey(profileId, "password")).catch(() => null);
+        if (saved) passwords[profileId] = saved;
+      }
+      if (profile.savePassword && !passphrases[profileId]) {
+        const saved = await ipc
+          .secretLoad(credentialKey(profileId, "passphrase"))
+          .catch(() => null);
+        if (saved) passphrases[profileId] = saved;
+      }
       const state = await ipc.toolSshConnect({
         name: profile.name,
         host: profile.host.trim(),
@@ -256,6 +306,7 @@ export const useSshStore = defineStore("ssh", () => {
       connectedAt[profileId] = state.connectedAtMs;
       if (state.cwd) cwds[profileId] = state.cwd;
       setStatus(profileId, state.status, state.detail ?? null);
+      await persistCredential(profileId).catch(() => undefined);
       return state;
     } catch (cause: unknown) {
       const error = toToolError(cause);
@@ -294,6 +345,8 @@ export const useSshStore = defineStore("ssh", () => {
     connectedAt,
     init,
     syncSessions,
+    hydrateSecrets,
+    persistCredential,
     addProfile,
     updateProfile,
     getProfile,

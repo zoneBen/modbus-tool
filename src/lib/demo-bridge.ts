@@ -111,6 +111,8 @@ import type {
   TextConvertInput,
   TextConvertResult,
   TracerouteInput,
+  MdPdfInput,
+  MdPdfResult,
 } from "@/types/tools";
 import { resolvePoints } from "./definition";
 import { formatFunctionCode, formatNumber, snapshotKey } from "./format";
@@ -3232,6 +3234,37 @@ connected
     return { executed: 12, failed: 0, errors: [], elapsedMs: 460 };
   }
 
+  const demoSecrets = new Map<string, string>();
+
+  async function secretSave(key: string, value: string): Promise<void> {
+    demoSecrets.set(key, value);
+  }
+
+  async function secretLoad(key: string): Promise<string | null> {
+    return demoSecrets.get(key) ?? null;
+  }
+
+  async function secretDelete(key: string): Promise<void> {
+    demoSecrets.delete(key);
+  }
+
+  function escapeDemoHtml(value: string): string {
+    return value
+      .replaceAll("&", "&amp;")
+      .replaceAll("<", "&lt;")
+      .replaceAll(">", "&gt;")
+      .replaceAll('"', "&quot;");
+  }
+
+  async function toolMdPdfPreview(input: MdPdfInput): Promise<string> {
+    await demoWait(120);
+    return `<!DOCTYPE html><html lang="zh-CN"><head><meta charset="utf-8" /><title>${escapeDemoHtml(input.title)}</title><style>body{margin:0;padding:32px;font-family:"Microsoft YaHei","Segoe UI",sans-serif;color:#24292f;line-height:1.6}h1{color:#101c33}pre{white-space:pre-wrap;font-family:Consolas,monospace;font-size:12px;background:#f8fafc;border:1px solid #e2e8f0;border-left:3px solid #1668dc;padding:16px;border-radius:6px}</style></head><body><h1>${escapeDemoHtml(input.title || "Document")}</h1><p>浏览器演示模式仅显示 Markdown 源文；桌面版会渲染完整样式并导出 PDF。</p><pre>${escapeDemoHtml(input.markdown)}</pre></body></html>`;
+  }
+
+  async function toolMdPdf(_input: MdPdfInput, _path: string): Promise<MdPdfResult> {
+    throw new Error("PDF export requires the desktop application");
+  }
+
   async function on<K extends AppEventName>(
     event: K,
     handler: (payload: AppEventMap[K]) => void,
@@ -3324,6 +3357,11 @@ connected
     toolDbCompareData,
     toolDbExportSql,
     toolDbImportSql,
+    secretSave,
+    secretLoad,
+    secretDelete,
+    toolMdPdfPreview,
+    toolMdPdf,
     pickSavePath,
     pickFile,
     pickDirectory,

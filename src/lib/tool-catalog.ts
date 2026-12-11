@@ -32,7 +32,8 @@ export type DevToolId =
   | "uuid"
   | "encoding"
   | "image"
-  | "qr";
+  | "qr"
+  | "mdpdf";
 
 export type SecurityToolId = "password" | "rename" | "log" | "env" | "ports";
 
@@ -237,6 +238,12 @@ export const DEV_TOOLS: readonly ToolCatalogEntry<DevToolId>[] = [
     id: "qr",
     labelKey: "devTools.tools.qr.title",
     descriptionKey: "devTools.tools.qr.description",
+    phase: 1,
+  },
+  {
+    id: "mdpdf",
+    labelKey: "devTools.tools.mdpdf.title",
+    descriptionKey: "devTools.tools.mdpdf.description",
     phase: 1,
   },
 ];
