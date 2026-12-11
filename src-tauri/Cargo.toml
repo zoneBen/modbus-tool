@@ -1,6 +1,6 @@
 [package]
 name = "modbus-tool"
-version = "0.10.0"
+version = "0.11.0"
 description = "Lightweight Modbus master, slave simulator and packet monitor"
 authors = ["zoneBen"]
 edition = "2024"
@@ -42,6 +42,8 @@ uuid = { version = "1", features = ["v4"] }
 russh = { version = "0.54", default-features = false, features = ["ring", "rsa", "flate2"] }
 russh-sftp = "4"
 base64 = "0.22"
+aes-gcm = "0.10"
+pulldown-cmark = "0.13"
 mysql_async = { version = "0.37", default-features = false, features = ["default-rustls-ring"] }
 rusqlite = { version = "0.43", default-features = false, features = ["bundled", "column_decltype"] }
 rustls = { version = "0.23", default-features = false, features = ["ring", "tls12"] }
@@ -60,11 +62,14 @@ tracing-subscriber = { version = "0.3", features = ["env-filter"] }
 tempfile = "3"
 
 [target.'cfg(windows)'.dependencies]
+webview2-com = "0.39"
+windows = { version = "0.62", default-features = false }
 windows-sys = { version = "0.61", features = [
   "Win32_Foundation",
   "Win32_NetworkManagement_IpHelper",
   "Win32_Networking_WinSock",
   "Win32_Security",
+  "Win32_Security_Cryptography",
   "Win32_System_Threading",
 ] }
 ipconfig = "0.3"

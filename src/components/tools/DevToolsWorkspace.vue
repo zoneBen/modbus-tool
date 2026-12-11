@@ -15,6 +15,7 @@ import {
   KeyRound,
   Languages,
   Layers,
+  FileText,
   QrCode,
   Regex,
   Search,
@@ -32,6 +33,7 @@ import HashTool from "@/components/tools/dev/HashTool.vue";
 import ImageTool from "@/components/tools/dev/ImageTool.vue";
 import JwtTool from "@/components/tools/dev/JwtTool.vue";
 import K8sTool from "@/components/tools/dev/K8sTool.vue";
+import MdPdfTool from "@/components/tools/dev/MdPdfTool.vue";
 import QrTool from "@/components/tools/dev/QrTool.vue";
 import RegexTool from "@/components/tools/dev/RegexTool.vue";
 import SearchTool from "@/components/tools/dev/SearchTool.vue";
@@ -74,6 +76,7 @@ const icons = {
   encoding: Languages,
   image: Images,
   qr: QrCode,
+  mdpdf: FileText,
 } as const;
 
 if (isDevToolId(props.initialTool)) {
@@ -127,6 +130,7 @@ const activeItem = computed(() => items.value.find((item) => item.id === active.
     <EncodingTool v-else-if="active === 'encoding'" />
     <ImageTool v-else-if="active === 'image'" />
     <QrTool v-else-if="active === 'qr'" />
+    <MdPdfTool v-else-if="active === 'mdpdf'" />
     <ToolPlaceholder
       v-else
       :title="activeItem?.title ?? t('devTools.title')"

@@ -17,6 +17,7 @@ export interface DbProfile {
   filePath: string;
   create: boolean;
   tls: boolean;
+  savePassword: boolean;
 }
 
 interface PersistedDatabase {
@@ -42,6 +43,7 @@ export function defaultDbProfile(engine: DbEngine, index: number): DbProfile {
     filePath: "",
     create: false,
     tls: false,
+    savePassword: true,
   };
 }
 
@@ -63,6 +65,7 @@ function sanitizeProfile(value: unknown): DbProfile | null {
     filePath: typeof value.filePath === "string" ? value.filePath : "",
     create: value.create === true,
     tls: value.tls === true,
+    savePassword: value.savePassword !== false,
   };
 }
 
@@ -143,6 +146,29 @@ export const useDatabaseStore = defineStore("database", () => {
     return status === "connecting" || status === "connected";
   }
 
+  function credentialKey(profileId: string): string {
+    return `db:${profileId}:password`;
+  }
+
+  async function hydrateSecrets(): Promise<void> {
+    for (const profile of profiles.value) {
+      if (!profile.savePassword || passwords[profile.id]) continue;
+      const value = await ipc.secretLoad(credentialKey(profile.id)).catch(() => null);
+      if (value) passwords[profile.id] = value;
+    }
+  }
+
+  async function persistCredential(profileId: string): Promise<void> {
+    const profile = getProfile(profileId);
+    if (!profile) return;
+    const value = passwords[profileId] ?? "";
+    if (profile.savePassword && value) {
+      await ipc.secretSave(credentialKey(profileId), value);
+    } else {
+      await ipc.secretDelete(credentialKey(profileId));
+    }
+  }
+
   async function syncSessions(): Promise<void> {
     const states = await ipc.toolDbList();
     for (const state of states) {
@@ -170,6 +196,7 @@ export const useDatabaseStore = defineStore("database", () => {
     if (initialized) return;
     initialized = true;
     await syncSessions().catch(() => undefined);
+    await hydrateSecrets().catch(() => undefined);
   }
 
   async function connect(profileId: string): Promise<DbConnectionState> {
@@ -178,6 +205,10 @@ export const useDatabaseStore = defineStore("database", () => {
     setStatus(profileId, "connecting");
     details[profileId] = null;
     try {
+      if (profile.savePassword && !passwords[profileId]) {
+        const saved = await ipc.secretLoad(credentialKey(profileId)).catch(() => null);
+        if (saved) passwords[profileId] = saved;
+      }
       const state = await ipc.toolDbConnect({
         engine: profile.engine,
         name: profile.name,
@@ -195,6 +226,7 @@ export const useDatabaseStore = defineStore("database", () => {
       serverVersions[profileId] = state.serverVersion ?? null;
       connectedAt[profileId] = state.connectedAtMs;
       setStatus(profileId, "connected", state.detail ?? null);
+      await persistCredential(profileId).catch(() => undefined);
       return state;
     } catch (cause: unknown) {
       const error = toToolError(cause);
@@ -216,6 +248,7 @@ export const useDatabaseStore = defineStore("database", () => {
 
   async function removeProfile(profileId: string): Promise<void> {
     await disconnect(profileId).catch(() => undefined);
+    await ipc.secretDelete(credentialKey(profileId)).catch(() => undefined);
     profiles.value = profiles.value.filter((profile) => profile.id !== profileId);
     delete statuses[profileId];
     delete details[profileId];
@@ -237,6 +270,8 @@ export const useDatabaseStore = defineStore("database", () => {
     passwords,
     init,
     syncSessions,
+    hydrateSecrets,
+    persistCredential,
     getProfile,
     addProfile,
     updateProfile,

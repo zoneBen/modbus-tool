@@ -13,6 +13,7 @@ import {
   DialogTitle,
 } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
+import { Switch } from "@/components/ui/switch";
 import { Label } from "@/components/ui/label";
 import { ipc } from "@/lib/ipc";
 import { useSshStore } from "@/stores/ssh";
@@ -33,6 +34,7 @@ const draft = reactive({
   username: "root",
   auth: "password" as "password" | "key",
   keyPath: "",
+  savePassword: true,
 });
 const password = ref("");
 const passphrase = ref("");
@@ -56,6 +58,7 @@ watch(
     draft.username = profile.username;
     draft.auth = profile.auth;
     draft.keyPath = profile.keyPath;
+    draft.savePassword = profile.savePassword;
     password.value = ssh.passwords[profile.id] ?? "";
     passphrase.value = ssh.passphrases[profile.id] ?? "";
   },
@@ -77,13 +80,14 @@ function persist(): string | null {
     username: draft.username.trim() || "root",
     auth: draft.auth,
     keyPath: draft.keyPath.trim(),
+    savePassword: draft.savePassword,
   });
   ssh.passwords[profile.id] = password.value;
   ssh.passphrases[profile.id] = passphrase.value;
   return profile.id;
 }
 
-function save(connect: boolean): void {
+async function save(connect: boolean): Promise<void> {
   if (!props.profileId) return;
   if (connect && (!draft.host.trim() || !draft.username.trim())) {
     error.value = t("networkTools.ssh.hostRequired");
@@ -95,6 +99,7 @@ function save(connect: boolean): void {
   }
   const id = persist();
   if (!id) return;
+  await ssh.persistCredential(id).catch(() => undefined);
   open.value = false;
   if (connect) emit("connect", id);
 }
@@ -178,6 +183,10 @@ function save(connect: boolean): void {
             autocomplete="off"
           />
           <p class="text-[10px] text-muted-foreground">{{ t("networkTools.ssh.passwordNote") }}</p>
+          <label class="flex items-center gap-2 text-[10.5px] text-muted-foreground">
+            <Switch v-model="draft.savePassword" />
+            {{ t("networkTools.ssh.savePassword") }}
+          </label>
         </div>
 
         <template v-else>
@@ -212,6 +221,10 @@ function save(connect: boolean): void {
               class="numeric h-9 rounded-lg border-hairline-strong bg-well text-[12px]"
               autocomplete="off"
             />
+            <label class="flex items-center gap-2 text-[10.5px] text-muted-foreground">
+              <Switch v-model="draft.savePassword" />
+              {{ t("networkTools.ssh.savePassword") }}
+            </label>
           </div>
         </template>
 

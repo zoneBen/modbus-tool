@@ -770,3 +770,29 @@ export interface SshDownloadInput {
   remotePath: string;
   localPath: string;
 }
+
+export type MdPdfStyle = "technical" | "compact" | "editorial" | "minimal";
+export type MdPdfPaper = "a4" | "letter";
+
+export interface MdPdfInput {
+  markdown: string;
+  title: string;
+  subtitle: string;
+  author: string;
+  date: string;
+  kicker: string;
+  footer: string;
+  style: MdPdfStyle;
+  paper: MdPdfPaper;
+  locale: string;
+  landscape: boolean;
+  cover: boolean;
+  toc: boolean;
+  headerFooter: boolean;
+}
+
+export interface MdPdfResult {
+  path: string;
+  bytes: number;
+  elapsedMs: number;
+}

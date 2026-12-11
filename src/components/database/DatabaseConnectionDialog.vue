@@ -37,6 +37,7 @@ const draft = reactive({
   filePath: "",
   create: false,
   tls: false,
+  savePassword: true,
 });
 const password = ref("");
 
@@ -61,6 +62,7 @@ watch(
     draft.filePath = profile.filePath;
     draft.create = profile.create;
     draft.tls = profile.tls;
+    draft.savePassword = profile.savePassword;
     password.value = db.passwords[profile.id] ?? "";
   },
   { immediate: true },
@@ -93,12 +95,13 @@ function persist(): string | null {
     filePath: draft.filePath.trim(),
     create: draft.create,
     tls: draft.tls,
+    savePassword: draft.savePassword,
   });
   db.passwords[profile.id] = password.value;
   return profile.id;
 }
 
-function save(connect: boolean): void {
+async function save(connect: boolean): Promise<void> {
   if (!props.profileId) return;
   if (connect && draft.engine === "mysql" && (!draft.host.trim() || !draft.username.trim())) {
     error.value = t("database.hostRequired");
@@ -110,6 +113,7 @@ function save(connect: boolean): void {
   }
   const id = persist();
   if (!id) return;
+  await db.persistCredential(id).catch(() => undefined);
   open.value = false;
   if (connect) emit("connect", id);
 }
@@ -194,6 +198,10 @@ function save(connect: boolean): void {
                 autocomplete="off"
               />
               <p class="text-[9.5px] text-muted-foreground">{{ t("database.passwordNote") }}</p>
+              <label class="flex items-center gap-2 text-[11px]">
+                <Switch v-model="draft.savePassword" />
+                {{ t("database.savePassword") }}
+              </label>
             </div>
             <label class="col-span-2 flex items-center gap-2 text-[11px]">
               <Switch v-model="draft.tls" />

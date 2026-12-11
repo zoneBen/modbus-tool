@@ -87,6 +87,8 @@ import type {
   TelnetTestInput,
   ToolFileFilter,
   TracerouteInput,
+  MdPdfInput,
+  MdPdfResult,
 } from "@/types/tools";
 import { createDemoBridge } from "./demo-bridge";
 
@@ -247,6 +249,12 @@ function createTauriBridge(): IpcApi {
       invoke<DbExportResult>("tool_db_export_sql", { input }),
     toolDbImportSql: (input: DbImportInput) =>
       invoke<DbImportResult>("tool_db_import_sql", { input }),
+    secretSave: (key: string, value: string) => invoke<void>("secret_save", { key, value }),
+    secretLoad: (key: string) => invoke<string | null>("secret_load", { key }),
+    secretDelete: (key: string) => invoke<void>("secret_delete", { key }),
+    toolMdPdfPreview: (input: MdPdfInput) => invoke<string>("tool_md_pdf_preview", { input }),
+    toolMdPdf: (input: MdPdfInput, path: string) =>
+      invoke<MdPdfResult>("tool_md_pdf", { input, path }),
     pickSavePath: async (suggestedName: string) => {
       const path = await save({ defaultPath: suggestedName });
       return typeof path === "string" ? path : null;
