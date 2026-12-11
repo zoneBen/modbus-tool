@@ -101,6 +101,13 @@ import type {
   TracerouteInput,
   MdPdfInput,
   MdPdfResult,
+  ScreenshotCapture,
+  DiffCompareInput,
+  DiffCompareResult,
+  DiffPatchCreateInput,
+  DiffPatchCreateResult,
+  DiffPatchApplyInput,
+  DiffPatchApplyResult,
 } from "./tools";
 
 export type AppEventName =
@@ -196,6 +203,7 @@ export interface IpcApi {
   pickFile(filters?: ToolFileFilter[]): Promise<string | null>;
   pickDirectory(): Promise<string | null>;
   readTextFile(path: string): Promise<string>;
+  saveBase64File(path: string, data: string): Promise<void>;
   toolPingStart(input: PingInput): Promise<string>;
   toolLatencyStart(input: ContinuousPingInput): Promise<string>;
   toolTracerouteStart(input: TracerouteInput): Promise<string>;
@@ -250,6 +258,11 @@ export interface IpcApi {
   secretDelete(key: string): Promise<void>;
   toolMdPdfPreview(input: MdPdfInput): Promise<string>;
   toolMdPdf(input: MdPdfInput, path: string): Promise<MdPdfResult>;
+  toolScreenshotCapture(): Promise<ScreenshotCapture>;
+  toolScreenshotCopy(dataUrl: string): Promise<void>;
+  toolDiffCompare(input: DiffCompareInput): Promise<DiffCompareResult>;
+  toolDiffCreatePatch(input: DiffPatchCreateInput): Promise<DiffPatchCreateResult>;
+  toolDiffApplyPatch(input: DiffPatchApplyInput): Promise<DiffPatchApplyResult>;
   pickSavePath(suggestedName: string): Promise<string | null>;
   toolSshExecute(input: SshInput): Promise<SshResult>;
   toolLanDiscovery(input: DiscoveryInput): Promise<DiscoveryResult>;

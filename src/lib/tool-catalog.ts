@@ -88,18 +88,6 @@ export const NETWORK_TOOLS: readonly ToolCatalogEntry<NetworkToolId>[] = [
     phase: 1,
   },
   {
-    id: "fileserver",
-    labelKey: "networkTools.tools.fileserver.title",
-    descriptionKey: "networkTools.tools.fileserver.description",
-    phase: 2,
-  },
-  {
-    id: "mqtt",
-    labelKey: "networkTools.tools.mqtt.title",
-    descriptionKey: "networkTools.tools.mqtt.description",
-    phase: 2,
-  },
-  {
     id: "publicip",
     labelKey: "networkTools.tools.publicip.title",
     descriptionKey: "networkTools.tools.publicip.description",

@@ -18,11 +18,9 @@ import { computed } from "vue";
 import { useI18n } from "vue-i18n";
 import ArpTool from "@/components/tools/network/ArpTool.vue";
 import DnsTool from "@/components/tools/network/DnsTool.vue";
-import FileServerTool from "@/components/tools/network/FileServerTool.vue";
 import HttpTool from "@/components/tools/network/HttpTool.vue";
 import LanDiscoveryTool from "@/components/tools/network/LanDiscoveryTool.vue";
 import LatencyTool from "@/components/tools/network/LatencyTool.vue";
-import MqttTool from "@/components/tools/network/MqttTool.vue";
 import PingTool from "@/components/tools/network/PingTool.vue";
 import PublicIpTool from "@/components/tools/network/PublicIpTool.vue";
 import SnmpTool from "@/components/tools/network/SnmpTool.vue";
@@ -103,8 +101,6 @@ const activeItem = computed(() => items.value.find((item) => item.id === active.
     <PingTool v-else-if="active === 'ping'" />
     <LatencyTool v-else-if="active === 'latency'" />
     <TracerouteTool v-else-if="active === 'traceroute'" />
-    <FileServerTool v-else-if="active === 'fileserver'" />
-    <MqttTool v-else-if="active === 'mqtt'" />
     <PublicIpTool v-else-if="active === 'publicip'" />
     <LanDiscoveryTool v-else-if="active === 'discovery'" />
     <SpeedTestTool v-else-if="active === 'speedtest'" />

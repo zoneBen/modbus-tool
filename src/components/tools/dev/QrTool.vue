@@ -2,12 +2,15 @@
 import { Check, Copy, Download, QrCode, Upload } from "@lucide/vue";
 import { ref } from "vue";
 import { useI18n } from "vue-i18n";
+import { toast } from "vue-sonner";
 import FormSelect from "@/components/common/FormSelect.vue";
 import ToolPanelFrame from "@/components/tools/ToolPanelFrame.vue";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { useCopyFeedback } from "@/composables/useCopyFeedback";
+import { ipc } from "@/lib/ipc";
+import { toToolError } from "@/types/tools";
 
 const { t } = useI18n();
 const { copy, isCopied } = useCopyFeedback();
@@ -44,6 +47,18 @@ async function generate(): Promise<void> {
     error.value = null;
   } catch (cause: unknown) {
     error.value = cause instanceof Error ? cause.message : String(cause);
+  }
+}
+
+async function download(): Promise<void> {
+  if (!imageUrl.value) return;
+  try {
+    const path = await ipc.pickSavePath("qrcode.png");
+    if (!path) return;
+    await ipc.saveBase64File(path, imageUrl.value);
+    toast.success(t("devTools.qr.saved"));
+  } catch (cause: unknown) {
+    toast.error(t("devTools.qr.saveFailed", { detail: toToolError(cause).detail }));
   }
 }
 
@@ -133,14 +148,15 @@ void generate();
             class="flex flex-col items-center gap-2 rounded-xl border border-hairline bg-well p-3"
           >
             <img :src="imageUrl" :alt="text" class="size-[240px] object-contain" />
-            <a
-              :href="imageUrl"
-              download="qrcode.png"
-              class="inline-flex h-7 items-center gap-1 rounded-md border border-hairline-strong px-2 text-[10.5px] text-muted-foreground hover:text-foreground"
+            <Button
+              variant="outline"
+              size="sm"
+              class="h-7 gap-1 border-hairline-strong text-[10.5px]"
+              @click="download"
             >
               <Download class="size-3" />
-              PNG
-            </a>
+              {{ t("devTools.qr.download") }}
+            </Button>
           </div>
         </div>
 

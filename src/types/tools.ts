@@ -796,3 +796,76 @@ export interface MdPdfResult {
   bytes: number;
   elapsedMs: number;
 }
+
+export interface ScreenshotCapture {
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+  dataUrl: string;
+}
+
+export type DiffStatus = "added" | "removed" | "modified" | "same";
+
+export interface DiffCompareInput {
+  left: string;
+  right: string;
+  limit: number;
+  offset: number;
+}
+
+export interface DiffSummary {
+  added: number;
+  removed: number;
+  modified: number;
+  same: number;
+  binary: number;
+}
+
+export interface DiffEntry {
+  path: string;
+  status: DiffStatus;
+  leftSize: number | null;
+  rightSize: number | null;
+  binary: boolean;
+  unified: string | null;
+  addedLines: number;
+  removedLines: number;
+}
+
+export interface DiffCompareResult {
+  left: string;
+  right: string;
+  isDirectory: boolean;
+  total: number;
+  offset: number;
+  limit: number;
+  hasMore: boolean;
+  summary: DiffSummary;
+  entries: DiffEntry[];
+}
+
+export interface DiffPatchCreateInput {
+  left: string;
+  right: string;
+  outputPath: string;
+}
+
+export interface DiffPatchCreateResult {
+  path: string;
+  files: number;
+  skipped: string[];
+  bytes: number;
+}
+
+export interface DiffPatchApplyInput {
+  targetDir: string;
+  patchPath: string;
+}
+
+export interface DiffPatchApplyResult {
+  applied: number;
+  failed: number;
+  files: string[];
+  errors: string[];
+}

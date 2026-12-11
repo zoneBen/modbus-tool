@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import {
   BellRing,
+  Camera,
   Database,
   Download,
   Info,
@@ -8,7 +9,9 @@ import {
   Moon,
   Network,
   Radar,
+  Radio,
   ScanLine,
+  Server,
   Settings2,
   ShieldCheck,
   Sun,
@@ -33,6 +36,9 @@ type RailView =
   | "securityTools"
   | "ssh"
   | "database"
+  | "mqtt"
+  | "fileserver"
+  | "screenshot"
   | "settings"
   | "about";
 
@@ -54,6 +60,9 @@ const emit = defineEmits<{
   (event: "open-security-tools"): void;
   (event: "open-ssh"): void;
   (event: "open-database"): void;
+  (event: "open-mqtt"): void;
+  (event: "open-fileserver"): void;
+  (event: "open-screenshot"): void;
   (event: "open-about"): void;
   (event: "import-config"): void;
   (event: "export-config"): void;
@@ -306,6 +315,75 @@ const { t } = useI18n();
             </button>
           </TooltipTrigger>
           <TooltipContent side="right">{{ t("nav.database") }}</TooltipContent>
+        </Tooltip>
+
+        <Tooltip>
+          <TooltipTrigger as-child>
+            <button
+              type="button"
+              class="relative flex size-10 items-center justify-center rounded-xl transition-colors hover:bg-overlay-3"
+              :class="
+                activeView === 'mqtt'
+                  ? 'bg-rx/10 text-rx'
+                  : 'text-muted-foreground hover:text-foreground'
+              "
+              :aria-label="t('nav.mqtt')"
+              @click="emit('open-mqtt')"
+            >
+              <span
+                v-if="activeView === 'mqtt'"
+                class="absolute -left-[10px] h-5 w-[2px] rounded-full bg-rx"
+              />
+              <Radio class="size-[18px]" />
+            </button>
+          </TooltipTrigger>
+          <TooltipContent side="right">{{ t("nav.mqtt") }}</TooltipContent>
+        </Tooltip>
+
+        <Tooltip>
+          <TooltipTrigger as-child>
+            <button
+              type="button"
+              class="relative flex size-10 items-center justify-center rounded-xl transition-colors hover:bg-overlay-3"
+              :class="
+                activeView === 'fileserver'
+                  ? 'bg-sim/10 text-sim'
+                  : 'text-muted-foreground hover:text-foreground'
+              "
+              :aria-label="t('nav.fileserver')"
+              @click="emit('open-fileserver')"
+            >
+              <span
+                v-if="activeView === 'fileserver'"
+                class="absolute -left-[10px] h-5 w-[2px] rounded-full bg-sim"
+              />
+              <Server class="size-[18px]" />
+            </button>
+          </TooltipTrigger>
+          <TooltipContent side="right">{{ t("nav.fileserver") }}</TooltipContent>
+        </Tooltip>
+
+        <Tooltip>
+          <TooltipTrigger as-child>
+            <button
+              type="button"
+              class="relative flex size-10 items-center justify-center rounded-xl transition-colors hover:bg-overlay-3"
+              :class="
+                activeView === 'screenshot'
+                  ? 'bg-warn/10 text-warn'
+                  : 'text-muted-foreground hover:text-foreground'
+              "
+              :aria-label="t('nav.screenshot')"
+              @click="emit('open-screenshot')"
+            >
+              <span
+                v-if="activeView === 'screenshot'"
+                class="absolute -left-[10px] h-5 w-[2px] rounded-full bg-warn"
+              />
+              <Camera class="size-[18px]" />
+            </button>
+          </TooltipTrigger>
+          <TooltipContent side="right">{{ t("nav.screenshot") }}</TooltipContent>
         </Tooltip>
       </nav>
 
