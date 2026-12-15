@@ -167,3 +167,16 @@ Tauri 进程内的会话/定义存储仍由 Rust 持有；前端在非演示模�
 - 按轮询周期持续写入的 CSV 数据日志
 - 从站模拟 UDP 服务端与自定义映射容量
 - 真实串口设备验证与 macOS/Linux CI 矩阵
+
+## 任务自动化
+
+`crates/ssh-automation` 是不依赖 Tauri 的纯 Rust 引擎：YAML 配置解析与加载期校验（未知字段、动作互斥、notify/job 引用、wait_for/lineinfile/template 字段组合）、Go 风格模板引擎（`${ }` / `{{ }}`、`$${` 转义、缺失键填充、FuncMap）、expr-lang 兼容表达式引擎、russh/SFTP 传输层以及步骤执行器（run/upload/download/wait_for/kill_process/template/lineinfile/set_fact/assert/join/flush_handlers、loop/register、重试与 until/changed_when/failed_when、handlers/notify、background/async/join、sudo 包装、事实采集、日志脱敏与 diff）。
+
+`src-tauri/src/automation/` 负责平台集成：
+
+- `manager.rs`：运行注册/停止、多主机执行、事件转发（`automation:log` / `automation:state` / `automation:done`）、自动保存历史与远端上传。
+- `storage.rs` / `projects.rs` / `history.rs` / `audit.rs`：应用数据目录 `automation/` 下 SQLite（`projects`、`project_hosts`、`history_records`、`host_audit_records`）、任务包 `tasks/{task_code}/{md5}` 与历史日志 `history/{run_id}/log`。项目主机引用 SSH 配置 id 与连接快照，密码/密钥口令仍由 `tools/secrets.rs` 加密保存，运行时由前端解析传入。
+- `package.rs` / `remote.rs`：任务包 zip 安全解压导入导出、作者包保存（先校验所有 YAML 再计算 md5）、远端 `/api/v1/tasks`、`/api/v1/announcements`、`/api/v1/complete-upload`。
+- 运行完成后按主机/任务/步骤写入 `host_audit_records`（`automation_host_audit` 查询），并在历史详情中与每主机日志一起展示，用于审计追溯。
+
+前端 `components/automation/` 提供一级「任务自动化」入口（任务库、项目与主机、历史与审计、公告）以及可视化拖拽任务制作器；`components/ssh/SshWorkspace.vue` 提供当前主机快捷运行入口。

@@ -32,6 +32,7 @@ const draft = reactive({
   host: "",
   port: "22",
   username: "root",
+  code: "",
   auth: "password" as "password" | "key",
   keyPath: "",
   savePassword: true,
@@ -56,6 +57,7 @@ watch(
     draft.host = profile.host;
     draft.port = String(profile.port);
     draft.username = profile.username;
+    draft.code = profile.code ?? "";
     draft.auth = profile.auth;
     draft.keyPath = profile.keyPath;
     draft.savePassword = profile.savePassword;
@@ -78,6 +80,7 @@ function persist(): string | null {
     host: draft.host.trim(),
     port: Math.min(65_535, Math.max(1, Number(draft.port) || 22)),
     username: draft.username.trim() || "root",
+    code: draft.code.trim(),
     auth: draft.auth,
     keyPath: draft.keyPath.trim(),
     savePassword: draft.savePassword,
@@ -169,6 +172,16 @@ async function save(connect: boolean): Promise<void> {
             }}</Label>
             <FormSelect v-model="draft.auth" :options="authOptions" />
           </div>
+        </div>
+
+        <div class="space-y-1.5">
+          <Label class="text-[11px] text-muted-foreground">{{ t("networkTools.ssh.code") }}</Label>
+          <Input
+            v-model="draft.code"
+            class="numeric h-9 rounded-lg border-hairline-strong bg-well text-[12px]"
+            placeholder="888888"
+          />
+          <p class="text-[10px] text-muted-foreground">{{ t("networkTools.ssh.codeHint") }}</p>
         </div>
 
         <div v-if="draft.auth === 'password'" class="space-y-1.5">

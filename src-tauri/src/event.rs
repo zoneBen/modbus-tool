@@ -2,6 +2,7 @@
 
 use tokio::sync::broadcast;
 
+use crate::automation::model::{AutomationDoneEvent, AutomationLogEvent, AutomationStateEvent};
 use crate::model::{
     AlertEventDto, DebugDataDto, DebugStateDto, DefinitionSnapshotDto, FrameDto, NetworkDataDto,
     NetworkStateDto, ScanDoneDto, ScanProgressDto, ScanResultDto, SessionStatusEventDto,
@@ -36,6 +37,9 @@ pub enum AppEvent {
     SshData(SshDataDto),
     SshCwd(SshCwdDto),
     SshTransfer(SshTransferDto),
+    AutomationLog(AutomationLogEvent),
+    AutomationState(AutomationStateEvent),
+    AutomationDone(AutomationDoneEvent),
 }
 
 pub type EventBus = broadcast::Sender<AppEvent>;

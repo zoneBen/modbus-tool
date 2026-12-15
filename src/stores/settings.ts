@@ -19,6 +19,7 @@ export interface AppSettingsSnapshot {
   monitorCollapsed: boolean;
   theme: ThemePreference;
   locale: LocaleCode;
+  automationServerUrl: string;
 }
 
 export const useSettingsStore = defineStore("settings", () => {
@@ -31,6 +32,10 @@ export const useSettingsStore = defineStore("settings", () => {
   const monitorCollapsed = useLocalStorage("mt.monitor-collapsed", false);
   const theme = useLocalStorage<ThemePreference>("mt.theme", "dark");
   const locale = useLocalStorage<LocaleCode>("mt.locale", "zh-CN");
+  const automationServerUrl = useLocalStorage(
+    "mt.automation.server-url",
+    "http://dtct-tool.mrcong.cn:300",
+  );
   const prefersDark = usePreferredDark();
 
   const resolvedTheme = computed<ResolvedTheme>(() =>
@@ -79,6 +84,10 @@ export const useSettingsStore = defineStore("settings", () => {
     addressBase.value = addressBase.value === 0 ? 1 : 0;
   }
 
+  function setAutomationServerUrl(value: string): void {
+    automationServerUrl.value = value.trim();
+  }
+
   function snapshot(): AppSettingsSnapshot {
     return {
       addressBase: addressBase.value === 1 ? 1 : 0,
@@ -90,6 +99,7 @@ export const useSettingsStore = defineStore("settings", () => {
       monitorCollapsed: Boolean(monitorCollapsed.value),
       theme: theme.value,
       locale: locale.value,
+      automationServerUrl: automationServerUrl.value,
     };
   }
 
@@ -121,6 +131,9 @@ export const useSettingsStore = defineStore("settings", () => {
     if (value.locale === "zh-CN" || value.locale === "en-US") {
       setLocale(value.locale);
     }
+    if (typeof value.automationServerUrl === "string") {
+      automationServerUrl.value = value.automationServerUrl.trim();
+    }
   }
 
   return {
@@ -134,11 +147,13 @@ export const useSettingsStore = defineStore("settings", () => {
     theme,
     resolvedTheme,
     locale,
+    automationServerUrl,
     applyTheme,
     setTheme,
     toggleTheme,
     setLocale,
     toggleAddressBase,
+    setAutomationServerUrl,
     snapshot,
     applySnapshot,
   };

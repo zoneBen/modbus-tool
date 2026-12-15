@@ -6,6 +6,7 @@ import {
   Download,
   Info,
   LayoutDashboard,
+  ListChecks,
   Moon,
   Network,
   Radar,
@@ -35,6 +36,7 @@ type RailView =
   | "devTools"
   | "securityTools"
   | "ssh"
+  | "automation"
   | "database"
   | "mqtt"
   | "fileserver"
@@ -59,6 +61,7 @@ const emit = defineEmits<{
   (event: "open-dev-tools"): void;
   (event: "open-security-tools"): void;
   (event: "open-ssh"): void;
+  (event: "open-automation"): void;
   (event: "open-database"): void;
   (event: "open-mqtt"): void;
   (event: "open-fileserver"): void;
@@ -292,6 +295,29 @@ const { t } = useI18n();
             </button>
           </TooltipTrigger>
           <TooltipContent side="right">{{ t("nav.ssh") }}</TooltipContent>
+        </Tooltip>
+
+        <Tooltip>
+          <TooltipTrigger as-child>
+            <button
+              type="button"
+              class="relative flex size-10 items-center justify-center rounded-xl transition-colors hover:bg-overlay-3"
+              :class="
+                activeView === 'automation'
+                  ? 'bg-signal/10 text-signal'
+                  : 'text-muted-foreground hover:text-foreground'
+              "
+              :aria-label="t('nav.automation')"
+              @click="emit('open-automation')"
+            >
+              <span
+                v-if="activeView === 'automation'"
+                class="absolute -left-[10px] h-5 w-[2px] rounded-full bg-signal"
+              />
+              <ListChecks class="size-[18px]" />
+            </button>
+          </TooltipTrigger>
+          <TooltipContent side="right">{{ t("nav.automation") }}</TooltipContent>
         </Tooltip>
 
         <Tooltip>

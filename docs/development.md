@@ -47,11 +47,12 @@ cargo test --workspace
 
 ```
 crates/modbus-core/    纯协议核心（PDU、帧、值解析、模拟引擎，无 I/O 依赖）
+crates/ssh-automation/ Rust 版 sshtool 自动化引擎（YAML/模板/表达式/SSH 执行/结构化结果）
 src-tauri/             Tauri 应用（会话 Actor、传输、扫描、从站服务端、定义/写入、事件）
 src/                   Vue 3 前端（仪器风 UI、Pinia、uPlot、i18n）
 scripts/               本地与 CI 构建脚本
 .github/workflows/     Windows CI + Release
-docs/architecture.md   协议矩阵、Actor 与事件流
+docs/architecture.md   协议矩阵、Actor 与事件流、任务自动化架构
 ```
 
 ## 安全
@@ -71,3 +72,5 @@ docs/architecture.md   协议矩阵、Actor 与事件流
 
 - [架构说明](architecture.md)
 - [设计文档](../设计文档.txt)
+
+任务自动化相关测试：`cargo test -p ssh-automation`（模板/表达式/校验/内存假主机执行语义）；设置 `SSH_AUTOMATION_TEST_HOST`、`SSH_AUTOMATION_TEST_USER`、`SSH_AUTOMATION_TEST_PASSWORD` 后运行 `cargo test -p ssh-automation --test real_ssh` 可执行真实主机冒烟测试（未设置时自动跳过，不要将凭据写入仓库）。

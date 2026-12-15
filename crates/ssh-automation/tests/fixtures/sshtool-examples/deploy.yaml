@@ -1,0 +1,50 @@
+tasks:
+  - name: "条件判断"
+    condition: "env == 'dev2'"
+    then:
+      - upload:
+          src: "./backup.sh"
+          dst: "/tmp/backup.sh"
+      - run: "chmod +x /tmp/backup.sh && /tmp/backup.sh"
+    else:
+      - run: "echo '非周四，跳过备份' "
+      - download:
+          src: "/var/log/app.log"
+          dst: "./log/log-${uuid}.log"
+
+  - name: "清理临时文件"
+    run: "rm -f /tmp/tmp_*"
+
+  - name: "文件检测"
+    condition: "remoteFileExists('/root/ttt2333.txt')"
+    then:
+      - run: "echo '文件存在'"
+    else:
+      - run: "echo '文件不存在' "
+
+  - name: "内置变量"
+    run: "echo '${.weekday}'"
+
+  - name: "函数测试"
+    steps:
+      - run: "echo '用户: ${upper .user}'"
+      - run: "echo '当前时间: ${now}'"
+      - run: "echo '配置文件: ${basename .configFile}'"
+      - run: "echo '路径: ${dirname .configFile}'"
+      - run: "echo '是否包含 prod? ${contains .env \"prod\"}'"
+      - run: "echo '分隔: ${join \",\" (split .tags \",\")}'"
+      - run: "echo '安全输出: ${default .nickname \"匿名用户\"}'"
+      - run: "echo '装饰线: ${repeat \"=\" 30}'"
+
+  - name: "环境与时间测试"
+    steps:
+      - run: 'echo "用户: ${.USER}, 主目录: ${.HOME}"'
+      - run: 'echo "今天是 ${.year}年${.month}月${.day}日 ${.hour}:${.minute}:${.second}"'
+      - run: 'echo "当前时间戳: ${timestamp}"'
+      - run: 'echo "昨天: ${timestamp_add -1}"'
+      - run: 'echo "明天: ${timestamp_add 1}"'
+      - run: 'echo "7天后: ${timestamp_add 7}"'
+      - run: 'echo "ISO时间: ${datetime "2006-01-02T15:04:05Z07:00"}"'
+      - run: 'echo "日志文件: access-${.year}${.month}${.day}.log"'
+      - run: 'echo "本次运行ID: ${.UUID}"'  # 同一个 UUID
+      - run: 'echo "文件: data-${uuid}.tmp"' # 每次都不同
