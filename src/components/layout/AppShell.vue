@@ -9,6 +9,7 @@ import DevToolsWorkspace from "@/components/tools/DevToolsWorkspace.vue";
 import DatabaseWorkspace from "@/components/database/DatabaseWorkspace.vue";
 import SecurityToolsWorkspace from "@/components/tools/SecurityToolsWorkspace.vue";
 import SshWorkspace from "@/components/ssh/SshWorkspace.vue";
+import AutomationWorkspace from "@/components/automation/AutomationWorkspace.vue";
 import NetworkToolsWorkspace from "@/components/tools/NetworkToolsWorkspace.vue";
 import MqttTool from "@/components/tools/network/MqttTool.vue";
 import FileServerTool from "@/components/tools/network/FileServerTool.vue";
@@ -73,6 +74,7 @@ type PageView =
   | "devTools"
   | "securityTools"
   | "ssh"
+  | "automation"
   | "database"
   | "mqtt"
   | "fileserver"
@@ -86,20 +88,33 @@ const initialPage: PageView =
         ? "securityTools"
         : initialPageParam === "ssh"
           ? "ssh"
-          : initialPageParam === "database"
-            ? "database"
-            : initialPageParam === "mqtt"
-              ? "mqtt"
-              : initialPageParam === "fileserver"
-                ? "fileserver"
-                : initialPageParam === "screenshot"
-                  ? "screenshot"
-                  : initialDialog === "network" ||
-                      initialDialog === "scan" ||
-                      initialDialog === "alerts"
-                    ? initialDialog
-                    : "workspace";
+          : initialPageParam === "automation"
+            ? "automation"
+            : initialPageParam === "database"
+              ? "database"
+              : initialPageParam === "mqtt"
+                ? "mqtt"
+                : initialPageParam === "fileserver"
+                  ? "fileserver"
+                  : initialPageParam === "screenshot"
+                    ? "screenshot"
+                    : initialDialog === "network" ||
+                        initialDialog === "scan" ||
+                        initialDialog === "alerts"
+                      ? initialDialog
+                      : "workspace";
 const page = ref<PageView>(initialPage);
+const automationHistoryId = ref<string | null>(null);
+
+function openAutomationHistory(historyId: string): void {
+  automationHistoryId.value = historyId;
+  page.value = "automation";
+}
+
+function openAutomationPage(): void {
+  automationHistoryId.value = null;
+  page.value = "automation";
+}
 const newSessionOpen = ref(initialDialog === "session");
 const settingsOpen = ref(initialDialog === "settings");
 const writeOpen = ref(false);
@@ -120,6 +135,7 @@ const railView = computed<
   | "devTools"
   | "securityTools"
   | "ssh"
+  | "automation"
   | "database"
   | "mqtt"
   | "fileserver"
@@ -327,6 +343,7 @@ function startResize(event: PointerEvent): void {
         @open-dev-tools="page = 'devTools'"
         @open-security-tools="page = 'securityTools'"
         @open-ssh="page = 'ssh'"
+        @open-automation="openAutomationPage"
         @open-database="page = 'database'"
         @open-mqtt="page = 'mqtt'"
         @open-fileserver="page = 'fileserver'"
@@ -385,7 +402,11 @@ function startResize(event: PointerEvent): void {
       <NetworkToolsWorkspace v-else-if="page === 'networkTools'" :initial-tool="initialTool" />
       <DevToolsWorkspace v-else-if="page === 'devTools'" :initial-tool="initialTool" />
       <SecurityToolsWorkspace v-else-if="page === 'securityTools'" :initial-tool="initialTool" />
-      <SshWorkspace v-else-if="page === 'ssh'" />
+      <SshWorkspace v-else-if="page === 'ssh'" @open-automation="openAutomationHistory" />
+      <AutomationWorkspace
+        v-else-if="page === 'automation'"
+        :initial-history-id="automationHistoryId"
+      />
       <DatabaseWorkspace v-else-if="page === 'database'" />
       <MqttTool v-else-if="page === 'mqtt'" />
       <FileServerTool v-else-if="page === 'fileserver'" />

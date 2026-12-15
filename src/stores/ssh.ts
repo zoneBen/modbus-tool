@@ -17,6 +17,7 @@ export interface SshProfile {
   host: string;
   port: number;
   username: string;
+  code: string;
   auth: "password" | "key";
   keyPath: string;
   savePassword: boolean;
@@ -43,6 +44,7 @@ export function defaultSshProfile(index: number): SshProfile {
     host: "",
     port: 22,
     username: "root",
+    code: "",
     auth: "password",
     keyPath: "",
     savePassword: true,
@@ -64,6 +66,7 @@ function sanitizeProfile(value: unknown): SshProfile | null {
     host: typeof value.host === "string" ? value.host : "",
     port: typeof value.port === "number" ? Math.min(65_535, Math.max(1, value.port)) : 22,
     username: typeof value.username === "string" ? value.username : "root",
+    code: typeof value.code === "string" ? value.code : "",
     auth: value.auth === "key" ? "key" : "password",
     keyPath: typeof value.keyPath === "string" ? value.keyPath : "",
     savePassword: value.savePassword !== false,

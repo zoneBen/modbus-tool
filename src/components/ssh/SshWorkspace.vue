@@ -3,6 +3,7 @@ import {
   Copy,
   Eraser,
   FolderOpen,
+  ListChecks,
   Plug,
   Plus,
   Power,
@@ -15,6 +16,7 @@ import {
 import { computed, defineAsyncComponent, nextTick, onMounted, ref } from "vue";
 import { useI18n } from "vue-i18n";
 import { toast } from "vue-sonner";
+import RunTaskDialog from "@/components/automation/RunTaskDialog.vue";
 import SshFilePanel from "@/components/ssh/SshFilePanel.vue";
 import SshSessionDialog from "@/components/ssh/SshSessionDialog.vue";
 import { Button } from "@/components/ui/button";
@@ -33,10 +35,13 @@ interface TerminalApi {
   fit(): void;
 }
 
+const emit = defineEmits<{ (event: "open-automation", historyId: string): void }>();
+
 const { t } = useI18n();
 const ssh = useSshStore();
 const toolbox = useToolboxStore();
 const dialogOpen = ref(false);
+const taskDialogOpen = ref(false);
 const editProfileId = ref<string | null>(null);
 const busyId = ref<string | null>(null);
 const showFiles = toolbox.toolPref("network.ssh.showFiles", true);
@@ -90,6 +95,11 @@ function currentTerminal(): TerminalApi | undefined {
 function openDialog(profileId: string): void {
   editProfileId.value = profileId;
   dialogOpen.value = true;
+}
+
+function openTaskDialog(): void {
+  if (!active.value) return;
+  taskDialogOpen.value = true;
 }
 
 function addProfile(): void {
@@ -344,6 +354,17 @@ onMounted(async () => {
                 {{ t("networkTools.ssh.edit") }}
               </Button>
               <Button
+                variant="outline"
+                size="sm"
+                class="h-7 gap-1 border-signal/25 bg-signal/10 px-2 text-[10.5px] text-signal"
+                :disabled="!active"
+                :title="t('networkTools.ssh.runTaskHint')"
+                @click="openTaskDialog"
+              >
+                <ListChecks class="size-3" />
+                {{ t("networkTools.ssh.runTask") }}
+              </Button>
+              <Button
                 variant="ghost"
                 size="sm"
                 class="h-7 gap-1 px-1.5 text-[10.5px] text-muted-foreground"
@@ -478,6 +499,16 @@ onMounted(async () => {
       v-model:open="dialogOpen"
       :profile-id="editProfileId"
       @connect="connectProfile"
+    />
+    <RunTaskDialog
+      v-model:open="taskDialogOpen"
+      :quick-profile-id="active?.id ?? null"
+      @view-history="
+        (historyId) => {
+          taskDialogOpen = false;
+          emit('open-automation', historyId);
+        }
+      "
     />
   </div>
 </template>

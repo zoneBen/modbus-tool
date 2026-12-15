@@ -1,0 +1,103 @@
+# check-services.yaml
+# 系统健康检查任务
+# 支持服务状态检测、资源监控、告警等
+
+tasks:
+  - name: "📊 系统健康检查报告"
+    steps:
+      - run: |
+          echo ""
+          echo "=================================================="
+          echo "           🏥 系统健康检查报告"
+          echo "=================================================="
+          echo "主机: ${.hostname} (${.ssh_ip})"
+          echo "系统: ${.os_family} ${.os_version} (${.arch})"
+          echo "内核: ${.kernel}"
+          echo "时区: ${.timezone}"
+          echo "运行时间: ${.uptime}"
+          echo "检查时间: ${.year}-${.month}-${.day} ${.hour}:${.minute}:${.second}"
+          echo "=================================================="
+
+  # ------------------------------
+  # 💾 磁盘检查
+  # ------------------------------
+  - name: "💾 磁盘使用情况"
+    steps:
+      - run: |
+          echo "💾 磁盘使用: ${.disk_used}/${.disk_total} (${.disk_percent}%)"
+          if [ $(echo "${.disk_percent} > 80" | bc -l) -eq 1 ]; then
+              echo "⚠️  警告: 磁盘使用率过高！"
+          elif [ $(echo "${.disk_percent} > 90" | bc -l) -eq 1 ]; then
+              echo "🚨 严重: 磁盘即将耗尽！"
+          else
+              echo "✅ 磁盘使用正常"
+          fi
+
+  # ------------------------------
+  # 🧠 内存检查
+  # ------------------------------
+  - name: "🧠 内存使用情况"
+    steps:
+      - run: |
+          echo "🧠 内存使用: ${.mem_used}/${.mem_total} (${.mem_percent}%)"
+          if [ $(echo "${.mem_percent} > 75" | bc -l) -eq 1 ]; then
+              echo "⚠️  警告: 内存使用率过高！"
+          else
+              echo "✅ 内存使用正常"
+          fi
+
+  # ------------------------------
+  # ⚙️ CPU 检查
+  # ------------------------------
+  - name: "⚙️ CPU 使用情况"
+    steps:
+      - run: |
+          echo "⚙️  CPU 使用率: ${.cpu_usage}%"
+          if [ $(echo "${.cpu_usage} > 80" | bc -l) -eq 1 ]; then
+              echo "⚠️  警告: CPU 使用率过高！"
+          else
+              echo "✅ CPU 使用正常"
+          fi
+
+  # ------------------------------
+  # 🔧 服务状态检查
+  # ------------------------------
+  - name: "🔧 服务状态检查"
+    steps:
+      - run: echo "🔧 开始检查关键服务状态..."
+
+  # === 服务状态检查列表 ===
+  # 格式: 服务名 -> 显示名称
+  # 使用 runRemote 检查状态
+
+  - name: "agent_reload.service"
+    condition: "runRemote('systemctl is-active agent_reload.service') == 'active'"
+    then:
+      - run: "echo '✅ agent_reload.service 正在运行'"
+    else:
+      - run: "echo '❌ agent_reload.service 未运行'"
+
+  - name: "条件判断"
+    condition: "env == 'dev2'"
+    then:
+      - upload:
+          src: "./backup.sh"
+          dst: "/tmp/backup.sh"
+      - run: "chmod +x /tmp/backup.sh && /tmp/backup.sh"
+    else:
+      - run: "echo '非周四，跳过备份' "
+      - download:
+          src: "/var/log/app.log"
+          dst: "./log/log-${uuid}.log"
+
+    # ------------------------------
+  # 📊 汇总报告
+  # ------------------------------
+  - name: "📈 检查完成"
+    steps:
+      - run: |
+          echo "=================================================="
+          echo "✅ 所有检查完成"
+          echo "📌 建议: 定期运行此检查以确保系统健康"
+          echo "=================================================="
+          echo ""

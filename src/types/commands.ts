@@ -1,4 +1,19 @@
 import type {
+  AutomationDoneEvent,
+  AutomationLogEvent,
+  AutomationProject,
+  AutomationProjectInput,
+  AutomationStateEvent,
+  HistoryPage,
+  HistoryRecord,
+  HostAuditRecord,
+  PackageSource,
+  RunInfo,
+  RunTaskInput,
+  TaskList,
+  TaskSaved,
+} from "./automation";
+import type {
   AddressScanInput,
   AlertEvent,
   BaudScanInput,
@@ -129,7 +144,10 @@ export type AppEventName =
   | "ssh:state"
   | "ssh:data"
   | "ssh:cwd"
-  | "ssh:transfer";
+  | "ssh:transfer"
+  | "automation:log"
+  | "automation:state"
+  | "automation:done";
 
 export interface AppEventMap {
   "session:data": DefinitionSnapshot;
@@ -151,6 +169,9 @@ export interface AppEventMap {
   "ssh:data": SshDataEvent;
   "ssh:cwd": SshCwdEvent;
   "ssh:transfer": SshTransferEvent;
+  "automation:log": AutomationLogEvent;
+  "automation:state": AutomationStateEvent;
+  "automation:done": AutomationDoneEvent;
 }
 
 export interface IpcApi {
@@ -273,6 +294,42 @@ export interface IpcApi {
   toolFsList(input: FsListInput): Promise<FsListResult>;
   toolFsRename(input: RenameInput): Promise<RenameResult>;
   toolPortList(input: PortListInput): Promise<PortListResult>;
+  automationTasksList(serverUrl: string): Promise<TaskList>;
+  automationTaskDownload(
+    serverUrl: string,
+    taskCode: string,
+    md5?: string | null,
+  ): Promise<TaskSaved>;
+  automationTaskDeleteLocal(taskCode: string, md5: string): Promise<void>;
+  automationTaskImportZip(zipPath: string): Promise<TaskSaved>;
+  automationTaskExportZip(taskCode: string, md5: string, zipPath: string): Promise<void>;
+  automationTaskValidate(yaml: string): Promise<void>;
+  automationTaskLoadSource(taskCode: string, md5: string): Promise<PackageSource>;
+  automationTaskSave(source: PackageSource): Promise<TaskSaved>;
+  automationAnnouncements(serverUrl: string): Promise<unknown>;
+  automationProjectsList(): Promise<AutomationProject[]>;
+  automationProjectCreate(input: AutomationProjectInput): Promise<AutomationProject>;
+  automationProjectUpdate(id: string, input: AutomationProjectInput): Promise<AutomationProject>;
+  automationProjectDelete(id: string): Promise<void>;
+  automationHistoryList(
+    projectId?: string | null,
+    taskCode?: string | null,
+    page?: number,
+    size?: number,
+  ): Promise<HistoryPage>;
+  automationHistoryDetail(historyId: string): Promise<HistoryRecord>;
+  automationHistoryDelete(historyId: string): Promise<void>;
+  automationHistoryHostLogs(historyId: string): Promise<Record<string, string>>;
+  automationHistoryExportPackage(historyId: string, zipPath: string): Promise<void>;
+  automationHostAudit(
+    historyId?: string | null,
+    hostIp?: string | null,
+    limit?: number,
+  ): Promise<HostAuditRecord[]>;
+  automationHistoryRetryUpload(historyId: string, serverUrl: string): Promise<void>;
+  automationRun(input: RunTaskInput): Promise<RunInfo>;
+  automationStop(runId: string): Promise<void>;
+  automationRunsList(): Promise<RunInfo[]>;
   on<K extends AppEventName>(
     event: K,
     handler: (payload: AppEventMap[K]) => void,

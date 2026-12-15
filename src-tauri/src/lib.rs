@@ -1,3 +1,4 @@
+mod automation;
 mod commands;
 mod event;
 mod frames;
@@ -12,7 +13,7 @@ mod transport;
 
 use std::sync::Arc;
 
-use tauri::Emitter;
+use tauri::{Emitter, Manager};
 
 use crate::event::{AppEvent, event_bus};
 use crate::model::SessionFramesEventDto;
@@ -83,6 +84,15 @@ fn forward(app: &tauri::AppHandle, event: AppEvent) {
         AppEvent::SshTransfer(payload) => {
             let _ = app.emit("ssh:transfer", payload);
         }
+        AppEvent::AutomationLog(payload) => {
+            let _ = app.emit("automation:log", payload);
+        }
+        AppEvent::AutomationState(payload) => {
+            let _ = app.emit("automation:state", payload);
+        }
+        AppEvent::AutomationDone(payload) => {
+            let _ = app.emit("automation:done", payload);
+        }
     }
 }
 
@@ -133,8 +143,12 @@ pub fn run() {
             ssh: state_ssh,
             database: state_database,
         })
-        .on_window_event(move |_window, event| {
+        .on_window_event(move |window, event| {
             if matches!(event, tauri::WindowEvent::Destroyed) {
+                let automation = window
+                    .app_handle()
+                    .try_state::<Arc<automation::AutomationManager>>()
+                    .map(|state| state.inner().clone());
                 let manager = shutdown_manager.clone();
                 let network = shutdown_network.clone();
                 let scans = shutdown_scans.clone();
@@ -152,10 +166,22 @@ pub fn run() {
                     ssh.stop_all().await;
                     database.disconnect_all().await;
                     fileserver.shutdown().await;
+                    if let Some(automation) = automation {
+                        automation.stop_all();
+                    }
                 });
             }
         })
         .setup(move |app| {
+            let app_data_dir = app
+                .path()
+                .app_data_dir()
+                .map_err(|error| std::io::Error::other(error.to_string()))?;
+            let automation_manager = Arc::new(
+                automation::AutomationManager::new(&app_data_dir, setup_bus.clone())
+                    .map_err(|error| std::io::Error::other(error.detail))?,
+            );
+            app.manage(automation_manager);
             let handle = app.handle().clone();
             let mut receiver = setup_bus.subscribe();
             tauri::async_runtime::spawn(async move {
@@ -270,6 +296,30 @@ pub fn run() {
             tools::commands::tool_diff_compare,
             tools::commands::tool_diff_create_patch,
             tools::commands::tool_diff_apply_patch,
+            automation::commands::automation_tasks_list,
+            automation::commands::automation_task_download,
+            automation::commands::automation_task_delete_local,
+            automation::commands::automation_task_import_zip,
+            automation::commands::automation_task_export_zip,
+            automation::commands::automation_task_validate,
+            automation::commands::automation_task_load_source,
+            automation::commands::automation_task_save,
+            automation::commands::automation_task_package_text,
+            automation::commands::automation_announcements,
+            automation::commands::automation_projects_list,
+            automation::commands::automation_project_create,
+            automation::commands::automation_project_update,
+            automation::commands::automation_project_delete,
+            automation::commands::automation_history_list,
+            automation::commands::automation_history_detail,
+            automation::commands::automation_history_delete,
+            automation::commands::automation_history_host_logs,
+            automation::commands::automation_history_export_package,
+            automation::commands::automation_host_audit,
+            automation::commands::automation_history_retry_upload,
+            automation::commands::automation_run,
+            automation::commands::automation_stop,
+            automation::commands::automation_runs_list,
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");

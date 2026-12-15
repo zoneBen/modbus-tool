@@ -1,4 +1,19 @@
 import type { AppEventMap, AppEventName, IpcApi } from "@/types/commands";
+import { parse as parseYaml } from "yaml";
+import type {
+  AutomationProject,
+  AutomationProjectInput,
+  HistoryPage,
+  HistoryRecord,
+  HostAuditRecord,
+  PackageSource,
+  RunInfo,
+  RunTaskInput,
+  RunSummary,
+  TaskGroup,
+  TaskList,
+  TaskSaved,
+} from "@/types/automation";
 import type {
   AddressScanInput,
   BaudScanInput,
@@ -3299,6 +3314,432 @@ connected
     throw new Error("Patch application requires the desktop application");
   }
 
+  // --- Automation task system (browser demo) --------------------------------
+  const demoPackages = new Map<string, PackageSource>();
+  const demoTasks: TaskGroup[] = [];
+  const demoProjects: AutomationProject[] = [];
+  const demoHistory: HistoryRecord[] = [];
+  const demoRuns = new Map<string, RunInfo>();
+  let demoRunSeq = 0;
+
+  const seedSource: PackageSource = {
+    info: {
+      id: "demo-check",
+      taskCode: "demo-check",
+      name: "示例：系统检查",
+      author: "demo",
+      downloadUrl: "",
+      taskType: "diagnostic",
+      version: "v1.0",
+      description: "浏览器演示任务：打印主机信息",
+    },
+    commands: [
+      {
+        name: "打印信息",
+        taskFile: "check.yaml",
+        description: "执行一条 echo 命令",
+        params: [
+          {
+            name: "消息",
+            code: "message",
+            type: "string",
+            default: "hello",
+            required: false,
+            description: "输出内容",
+          },
+        ],
+      },
+    ],
+    files: {
+      "check.yaml":
+        'tasks:\n  - name: "系统信息"\n    steps:\n      - run: "echo \\"host=${.ssh_ip}\\""\n',
+    },
+    infoText: "浏览器演示任务",
+    version: "v1.0",
+  };
+  demoPackages.set("demo-check/demo0001", seedSource);
+  demoTasks.push({
+    taskCode: "demo-check",
+    name: seedSource.info.name,
+    versions: [
+      {
+        id: "local-demo0001",
+        taskCode: "demo-check",
+        name: seedSource.info.name,
+        author: "demo",
+        downloadUrl: "",
+        taskType: "diagnostic",
+        md5: "demo0001",
+        createdAt: Math.floor(Date.now() / 1000),
+        version: "v1.0",
+        status: "local_only",
+        localVersion: "v1.0",
+      },
+    ],
+  });
+
+  async function automationTasksList(_serverUrl: string): Promise<TaskList> {
+    return { groups: clone(demoTasks), remoteError: null };
+  }
+
+  async function automationTaskDownload(
+    _serverUrl: string,
+    taskCode: string,
+    md5?: string | null,
+  ): Promise<TaskSaved> {
+    const source =
+      demoPackages.get(`${taskCode}/${md5 ?? "demo0001"}`) ??
+      demoPackages.get("demo-check/demo0001");
+    if (!source) throw new Error("远端任务不存在");
+    return {
+      taskCode: source.info.taskCode,
+      md5: md5 ?? "demo0001",
+      version: source.info.version,
+      name: source.info.name,
+    };
+  }
+
+  async function automationTaskDeleteLocal(_taskCode: string, _md5: string): Promise<void> {
+    return;
+  }
+
+  async function automationTaskImportZip(_zipPath: string): Promise<TaskSaved> {
+    throw new Error("浏览器演示模式不支持导入 zip，请使用桌面应用");
+  }
+
+  async function automationTaskExportZip(
+    _taskCode: string,
+    _md5: string,
+    _zipPath: string,
+  ): Promise<void> {
+    throw new Error("浏览器演示模式不支持导出 zip，请使用桌面应用");
+  }
+
+  async function automationTaskValidate(yaml: string): Promise<void> {
+    let parsed: unknown;
+    try {
+      parsed = parseYaml(yaml);
+    } catch (error) {
+      throw new Error(`解析 YAML 失败: ${error instanceof Error ? error.message : String(error)}`, {
+        cause: error,
+      });
+    }
+    if (
+      !parsed ||
+      typeof parsed !== "object" ||
+      !Array.isArray((parsed as { tasks?: unknown }).tasks)
+    ) {
+      throw new Error("task file contains no tasks");
+    }
+  }
+
+  async function automationTaskLoadSource(taskCode: string, md5: string): Promise<PackageSource> {
+    const source = demoPackages.get(`${taskCode}/${md5}`);
+    if (!source) throw new Error("任务版本不存在");
+    return clone(source);
+  }
+
+  async function automationTaskSave(source: PackageSource): Promise<TaskSaved> {
+    const taskCode = source.info.taskCode.trim();
+    const md5 = `demo${Date.now().toString(16).slice(-6)}`;
+    demoPackages.set(`${taskCode}/${md5}`, clone(source));
+    const existing = demoTasks.find((group) => group.taskCode === taskCode);
+    const version = {
+      id: `local-${md5}`,
+      taskCode,
+      name: source.info.name,
+      author: source.info.author || "demo",
+      downloadUrl: "",
+      taskType: source.info.taskType || "custom",
+      md5,
+      createdAt: Math.floor(Date.now() / 1000),
+      version: source.version || source.info.version || "v1.0",
+      status: "local_only" as const,
+      localVersion: source.version || source.info.version || "v1.0",
+    };
+    if (existing) existing.versions = [version, ...existing.versions];
+    else demoTasks.push({ taskCode, name: source.info.name, versions: [version] });
+    return { taskCode, md5, version: version.version, name: source.info.name };
+  }
+
+  async function automationAnnouncements(_serverUrl: string): Promise<unknown> {
+    return {
+      data: [
+        {
+          id: 1,
+          title: "浏览器演示模式",
+          content: "当前为纯前端演示，不会连接真实 SSH 主机。",
+          published_at: new Date().toISOString(),
+        },
+      ],
+    };
+  }
+
+  async function automationProjectsList(): Promise<AutomationProject[]> {
+    return clone(demoProjects);
+  }
+
+  async function automationProjectCreate(
+    input: AutomationProjectInput,
+  ): Promise<AutomationProject> {
+    const project: AutomationProject = {
+      id: `demo-project-${Date.now().toString(36)}`,
+      name: input.name,
+      soft: input.soft,
+      os: input.os,
+      arch: input.arch,
+      createdAtMs: Date.now(),
+      hosts: input.hosts.map((host) => ({
+        profileId: host.profileId,
+        name: host.name,
+        ip: host.ip,
+        port: host.port,
+        username: host.username,
+        auth: host.auth,
+        keyPath: host.keyPath ?? "",
+        code: host.code,
+      })),
+    };
+    demoProjects.unshift(project);
+    return clone(project);
+  }
+
+  async function automationProjectUpdate(
+    id: string,
+    input: AutomationProjectInput,
+  ): Promise<AutomationProject> {
+    const index = demoProjects.findIndex((project) => project.id === id);
+    if (index < 0) throw new Error("项目不存在");
+    const project: AutomationProject = {
+      ...demoProjects[index],
+      name: input.name,
+      soft: input.soft,
+      os: input.os,
+      arch: input.arch,
+      hosts: input.hosts.map((host) => ({
+        profileId: host.profileId,
+        name: host.name,
+        ip: host.ip,
+        port: host.port,
+        username: host.username,
+        auth: host.auth,
+        keyPath: host.keyPath ?? "",
+        code: host.code,
+      })),
+    };
+    demoProjects[index] = project;
+    return clone(project);
+  }
+
+  async function automationProjectDelete(id: string): Promise<void> {
+    const index = demoProjects.findIndex((project) => project.id === id);
+    if (index >= 0) demoProjects.splice(index, 1);
+  }
+
+  async function automationHistoryList(
+    projectId?: string | null,
+    taskCode?: string | null,
+    page = 1,
+    size = 20,
+  ): Promise<HistoryPage> {
+    const filtered = demoHistory.filter(
+      (record) =>
+        (!projectId || record.projectId === projectId) &&
+        (!taskCode || record.taskCode === taskCode),
+    );
+    const start = (page - 1) * size;
+    return {
+      data: clone(filtered.slice(start, start + size)),
+      total: filtered.length,
+      page,
+      size,
+    };
+  }
+
+  async function automationHistoryDetail(historyId: string): Promise<HistoryRecord> {
+    const record = demoHistory.find((item) => item.historyId === historyId);
+    if (!record) throw new Error("历史记录不存在");
+    return clone(record);
+  }
+
+  async function automationHistoryDelete(historyId: string): Promise<void> {
+    const index = demoHistory.findIndex((item) => item.historyId === historyId);
+    if (index >= 0) demoHistory.splice(index, 1);
+  }
+
+  async function automationHistoryHostLogs(historyId: string): Promise<Record<string, string>> {
+    const record = demoHistory.find((item) => item.historyId === historyId);
+    if (!record) return {};
+    return { "demo.log": record.outputLog };
+  }
+
+  async function automationHistoryExportPackage(
+    _historyId: string,
+    _zipPath: string,
+  ): Promise<void> {
+    throw new Error("浏览器演示模式不支持导出历史包，请使用桌面应用");
+  }
+
+  async function automationHistoryRetryUpload(
+    _historyId: string,
+    _serverUrl: string,
+  ): Promise<void> {
+    return;
+  }
+
+  async function automationHostAudit(
+    historyId?: string | null,
+    hostIp?: string | null,
+  ): Promise<HostAuditRecord[]> {
+    const records: HostAuditRecord[] = [];
+    for (const record of demoHistory) {
+      if (historyId && record.historyId !== historyId) continue;
+      for (const host of record.result?.hosts ?? []) {
+        if (hostIp && host.ip !== hostIp) continue;
+        for (const task of host.tasks) {
+          for (const step of task.steps ?? []) {
+            records.push({
+              id: records.length + 1,
+              historyId: record.historyId,
+              hostIp: host.ip,
+              hostCode: host.code ?? "",
+              taskName: task.name,
+              stepIndex: step.index,
+              stepLabel: step.label,
+              status: step.status,
+              reason: step.reason ?? "",
+              stdoutTail: step.stdoutTail ?? "",
+              error: step.error ?? "",
+              timestampMs: record.finishedAtMs,
+              logFile: host.logFile ?? "",
+            });
+          }
+        }
+      }
+    }
+    return records;
+  }
+
+  async function automationRun(input: RunTaskInput): Promise<RunInfo> {
+    if (!input.hosts.length) throw new Error("没有选择任何执行主机");
+    demoRunSeq += 1;
+    const runId = `demo-run-${demoRunSeq}`;
+    const info: RunInfo = {
+      runId,
+      status: "running",
+      taskCode: input.taskCode,
+      md5: input.md5,
+      command: input.command,
+      startedAtMs: Date.now(),
+    };
+    demoRuns.set(runId, info);
+    const hostLabels = input.hosts.map((host) => host.ip);
+    emit("automation:state", {
+      runId,
+      status: "running",
+      hosts: hostLabels.map((host) => ({ host, state: "running" })),
+    });
+    const logs = [
+      "[INFO] 演示模式：开始执行任务",
+      `[INFO] 参数: ${JSON.stringify(input.params)}`,
+      `[INFO] 主机: ${hostLabels.join(", ")}`,
+      "[INFO] 演示执行完成",
+    ];
+    logs.forEach((text, index) => {
+      window.setTimeout(() => {
+        emit("automation:log", {
+          runId,
+          host: hostLabels[0] ?? "demo",
+          seq: index,
+          level: index === logs.length - 1 ? "info" : "info",
+          text,
+          timestampMs: Date.now(),
+        });
+      }, index * 180);
+    });
+    window.setTimeout(
+      () => {
+        const result: RunSummary = {
+          schema: "sshtool/v1",
+          summary: { hosts: hostLabels.length, ok: hostLabels.length, failed: 0, changed: 0 },
+          hosts: hostLabels.map((ip) => ({
+            ip,
+            status: "ok",
+            changed: 0,
+            tasks: [
+              {
+                name: "演示任务",
+                status: "ok",
+                ok: 1,
+                changed: 0,
+                skipped: 0,
+                ignored: 0,
+                failed: 0,
+                steps: [
+                  {
+                    index: 0,
+                    label: "run: echo",
+                    status: "ok",
+                    stdoutTail: "hello",
+                  },
+                ],
+              },
+            ],
+          })),
+        };
+        const finishedAtMs = Date.now();
+        const record: HistoryRecord = {
+          historyId: runId,
+          projectId: input.projectId ?? "",
+          projectName: input.projectName ?? "",
+          taskCode: input.taskCode,
+          taskName: input.taskCode,
+          md5: input.md5,
+          command: input.command,
+          params: input.params,
+          outputLog: logs.join("\n"),
+          selectedHosts: hostLabels,
+          status: "success",
+          startedAtMs: info.startedAtMs,
+          finishedAtMs,
+          logUploaded: false,
+          result,
+        };
+        demoHistory.unshift(record);
+        demoRuns.delete(runId);
+        emit("automation:state", {
+          runId,
+          status: "success",
+          hosts: hostLabels.map((host) => ({ host, state: "done" })),
+        });
+        emit("automation:done", { runId, status: "success", historyId: runId, result });
+      },
+      logs.length * 180 + 120,
+    );
+    return info;
+  }
+
+  async function automationStop(runId: string): Promise<void> {
+    const info = demoRuns.get(runId);
+    if (info) info.status = "stopped";
+    demoRuns.delete(runId);
+    emit("automation:state", { runId, status: "stopped", hosts: [] });
+    emit("automation:done", {
+      runId,
+      status: "stopped",
+      historyId: runId,
+      result: {
+        schema: "sshtool/v1",
+        summary: { hosts: 0, ok: 0, failed: 0, changed: 0 },
+        hosts: [],
+      },
+    });
+  }
+
+  async function automationRunsList(): Promise<RunInfo[]> {
+    return Array.from(demoRuns.values());
+  }
+
   async function on<K extends AppEventName>(
     event: K,
     handler: (payload: AppEventMap[K]) => void,
@@ -3402,6 +3843,29 @@ connected
     toolDiffCompare,
     toolDiffCreatePatch,
     toolDiffApplyPatch,
+    automationTasksList,
+    automationTaskDownload,
+    automationTaskDeleteLocal,
+    automationTaskImportZip,
+    automationTaskExportZip,
+    automationTaskValidate,
+    automationTaskLoadSource,
+    automationTaskSave,
+    automationAnnouncements,
+    automationProjectsList,
+    automationProjectCreate,
+    automationProjectUpdate,
+    automationProjectDelete,
+    automationHistoryList,
+    automationHistoryDetail,
+    automationHistoryDelete,
+    automationHistoryHostLogs,
+    automationHistoryExportPackage,
+    automationHostAudit,
+    automationHistoryRetryUpload,
+    automationRun,
+    automationStop,
+    automationRunsList,
     pickSavePath,
     pickFile,
     pickDirectory,

@@ -1,0 +1,48 @@
+#恢复新装
+tasks:
+  - name: "停止服务 agent"
+    run: "systemctl stop dtct.itom.agent"
+  - name: "停止服务 server"
+    run: "systemctl stop dtct.itom.server"
+  - name: "停止服务 telegraf"
+    run: "systemctl stop telegraf"
+  - name: "停止服务 prometheus"
+    run: "systemctl stop prometheus"
+
+  - name: "清理 Prometheus 数据"
+    run: "rm -rf /opt/apps/dtct.itom/data/agent/prometheus/storage/*"
+  - name: "清理 Prometheus 告警规则"
+    run: "rm -rf /opt/apps/dtct.itom/data/agent/prometheus/alert-rule/*"
+  - name: "清理 Prometheus 计算规则"
+    run: "rm -rf /opt/apps/dtct.itom/data/agent/prometheus/rule/*"
+
+  - name: "清理 Telegraf 采集"
+    run: "rm -rf /opt/apps/dtct.itom/data/agent/telegraf/configs/*"
+
+  - name: "还原Agent数据"
+    run: "rm /opt/apps/dtct.itom/data/itom/agent/itom-agent.db && cp /opt/apps/dtct.itom/agent/files/itom-agent.db /opt/apps/dtct.itom/data/itom/agent/"
+
+  - name: "备份数据"
+    run: "cd /opt/apps/dtct.itom/data/itom/server/upload && zip --exclude script/* --exclude backup/* -r ../files.zip ./* >/dev/null 2>&1 && cd /opt/apps/dtct.itom/data/itom/server && mysqldump -u${.MYSQL_USER} -p${.MYSQL_ROOT_PASSWORD} --databases itom > data.sql && zip -P${.ZIP_PASSWORD} \"backup.zip\" files.zip data.sql >/dev/null 2>&1 && rm -f files.zip data.sql && mv ./backup.zip /tmp/itom_backup.zip"
+
+  - name: "下载备份数据"
+    steps:
+      - download:
+          src: "/tmp/itom_backup.zip"
+          dst: "${.ssh_ip}_backup_${.year}${.month}${.day}${.hour}${.minute}${.second}.zip"
+
+
+  - name: "清空Mysql数据"
+    run: "mysql -u${.MYSQL_USER} -p${.MYSQL_ROOT_PASSWORD} -e \"drop database itom;\""
+  - name: "还原Mysql数据"
+    run: "mysql -uroot -p${.MYSQL_ROOT_PASSWORD} < /opt/apps/dtct.itom/server/files/init.sql"
+
+
+  - name: "启动服务 agent"
+    run: "systemctl start dtct.itom.agent"
+  - name: "启动服务 server"
+    run: "systemctl start dtct.itom.server"
+  - name: "启动服务 telegraf"
+    run: "systemctl start telegraf"
+  - name: "启动服务 prometheus"
+    run: "systemctl start prometheus"

@@ -1,6 +1,6 @@
 [workspace]
 resolver = "3"
-members = ["src-tauri", "crates/modbus-core"]
+members = ["src-tauri", "crates/modbus-core", "crates/ssh-automation"]
 
 [profile.release]
 codegen-units = 1

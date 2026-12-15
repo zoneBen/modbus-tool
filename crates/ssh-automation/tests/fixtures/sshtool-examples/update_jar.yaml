@@ -1,0 +1,18 @@
+# check-services.yaml
+# 检查关键服务状态
+
+tasks:
+  - name: "检查服务状态汇总"
+    steps:
+      - run: "echo '🔍 开始检查服务状态...'"
+      - run: "echo '时间: ${.year}-${.month}-${.day} ${.hour}:${.minute}:${.second}'"
+      - run: "echo '主机: ${.ssh_ip}'"
+      - run: "echo '========================================'"
+
+  # ✅ 检查 Agent reload
+  - name: "检查 agent_reload.service"
+    condition: "runRemote('systemctl is-active agent_reload.service') == 'active'"
+    then:
+      - run: "echo '[OK] agent_reload.service 正在运行'"
+    else:
+      - run: "echo '[FAIL] agent_reload.service 未运行'"

@@ -97,6 +97,18 @@ import type {
   DiffPatchApplyInput,
   DiffPatchApplyResult,
 } from "@/types/tools";
+import type {
+  AutomationProject,
+  AutomationProjectInput,
+  HistoryPage,
+  HistoryRecord,
+  HostAuditRecord,
+  PackageSource,
+  RunInfo,
+  RunTaskInput,
+  TaskList,
+  TaskSaved,
+} from "@/types/automation";
 import { createDemoBridge } from "./demo-bridge";
 
 function createTauriBridge(): IpcApi {
@@ -288,6 +300,64 @@ function createTauriBridge(): IpcApi {
     toolFsList: (input: FsListInput) => invoke<FsListResult>("tool_fs_list", { input }),
     toolFsRename: (input: RenameInput) => invoke<RenameResult>("tool_fs_rename", { input }),
     toolPortList: (input: PortListInput) => invoke<PortListResult>("tool_port_list", { input }),
+    automationTasksList: (serverUrl: string) =>
+      invoke<TaskList>("automation_tasks_list", { serverUrl }),
+    automationTaskDownload: (serverUrl: string, taskCode: string, md5?: string | null) =>
+      invoke<TaskSaved>("automation_task_download", {
+        serverUrl,
+        taskCode,
+        md5: md5 ?? null,
+      }),
+    automationTaskDeleteLocal: (taskCode: string, md5: string) =>
+      invoke<void>("automation_task_delete_local", { taskCode, md5 }),
+    automationTaskImportZip: (zipPath: string) =>
+      invoke<TaskSaved>("automation_task_import_zip", { zipPath }),
+    automationTaskExportZip: (taskCode: string, md5: string, zipPath: string) =>
+      invoke<void>("automation_task_export_zip", { taskCode, md5, zipPath }),
+    automationTaskValidate: (yaml: string) => invoke<void>("automation_task_validate", { yaml }),
+    automationTaskLoadSource: (taskCode: string, md5: string) =>
+      invoke<PackageSource>("automation_task_load_source", { taskCode, md5 }),
+    automationTaskSave: (source: PackageSource) =>
+      invoke<TaskSaved>("automation_task_save", { source }),
+    automationAnnouncements: (serverUrl: string) =>
+      invoke<unknown>("automation_announcements", { serverUrl }),
+    automationProjectsList: () => invoke<AutomationProject[]>("automation_projects_list"),
+    automationProjectCreate: (input: AutomationProjectInput) =>
+      invoke<AutomationProject>("automation_project_create", { input }),
+    automationProjectUpdate: (id: string, input: AutomationProjectInput) =>
+      invoke<AutomationProject>("automation_project_update", { id, input }),
+    automationProjectDelete: (id: string) => invoke<void>("automation_project_delete", { id }),
+    automationHistoryList: (
+      projectId?: string | null,
+      taskCode?: string | null,
+      page = 1,
+      size = 20,
+    ) =>
+      invoke<HistoryPage>("automation_history_list", {
+        projectId: projectId || null,
+        taskCode: taskCode || null,
+        page,
+        size,
+      }),
+    automationHistoryDetail: (historyId: string) =>
+      invoke<HistoryRecord>("automation_history_detail", { historyId }),
+    automationHistoryDelete: (historyId: string) =>
+      invoke<void>("automation_history_delete", { historyId }),
+    automationHistoryHostLogs: (historyId: string) =>
+      invoke<Record<string, string>>("automation_history_host_logs", { historyId }),
+    automationHistoryExportPackage: (historyId: string, zipPath: string) =>
+      invoke<void>("automation_history_export_package", { historyId, zipPath }),
+    automationHostAudit: (historyId?: string | null, hostIp?: string | null, limit = 500) =>
+      invoke<HostAuditRecord[]>("automation_host_audit", {
+        historyId: historyId || null,
+        hostIp: hostIp || null,
+        limit,
+      }),
+    automationHistoryRetryUpload: (historyId: string, serverUrl: string) =>
+      invoke<void>("automation_history_retry_upload", { historyId, serverUrl }),
+    automationRun: (input: RunTaskInput) => invoke<RunInfo>("automation_run", { input }),
+    automationStop: (runId: string) => invoke<void>("automation_stop", { runId }),
+    automationRunsList: () => invoke<RunInfo[]>("automation_runs_list"),
     on: async <K extends AppEventName>(
       event: K,
       handler: (payload: AppEventMap[K]) => void,

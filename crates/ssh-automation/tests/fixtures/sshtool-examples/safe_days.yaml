@@ -1,0 +1,9 @@
+tasks:
+  - name: "修改安全天数"
+    steps:
+      - run: "systemctl stop dtct.itom.server"
+      - run: "systemctl stop dtct.itom.agent"
+      - run: "sed -i 's/start-time: [0-9]*/start-time: ${yesterday_timestamp}/' /opt/apps/dtct.itom/server/files/application-dtct.yaml"
+      - run: "sed -i 's/start-time: [0-9]*/start-time: ${yesterday_timestamp}/' /opt/apps/dtct.itom/agent/files/application-dtct.yaml"
+      - run: "systemctl stop dtct.itom.server"
+      - run: "systemctl stop dtct.itom.agent"

@@ -5,6 +5,7 @@ import enUS from "./en-US";
 import zhCN from "./zh-CN";
 import { DB_EN_EXTRA, DB_ZH_EXTRA } from "./database-extra";
 import { EN_EXTRA, ZH_EXTRA } from "./tools-extra";
+import { EN_AUTOMATION, ZH_AUTOMATION } from "./automation-extra";
 
 function merge(
   base: Record<string, unknown>,
@@ -27,12 +28,24 @@ function merge(
 }
 
 const zhAll = merge(
-  merge(zhCN as unknown as Record<string, unknown>, ZH_EXTRA as unknown as Record<string, unknown>),
-  DB_ZH_EXTRA as unknown as Record<string, unknown>,
+  merge(
+    merge(
+      zhCN as unknown as Record<string, unknown>,
+      ZH_EXTRA as unknown as Record<string, unknown>,
+    ),
+    DB_ZH_EXTRA as unknown as Record<string, unknown>,
+  ),
+  ZH_AUTOMATION as unknown as Record<string, unknown>,
 );
 const enAll = merge(
-  merge(enUS as unknown as Record<string, unknown>, EN_EXTRA as unknown as Record<string, unknown>),
-  DB_EN_EXTRA as unknown as Record<string, unknown>,
+  merge(
+    merge(
+      enUS as unknown as Record<string, unknown>,
+      EN_EXTRA as unknown as Record<string, unknown>,
+    ),
+    DB_EN_EXTRA as unknown as Record<string, unknown>,
+  ),
+  EN_AUTOMATION as unknown as Record<string, unknown>,
 );
 
 function flattenKeys(value: unknown, prefix = ""): string[] {

@@ -1,6 +1,6 @@
 [package]
 name = "modbus-tool"
-version = "0.12.0"
+version = "0.13.0"
 description = "Lightweight Modbus master, slave simulator and packet monitor"
 authors = ["zoneBen"]
 edition = "2024"
@@ -60,9 +60,9 @@ tracing-subscriber = { version = "0.3", features = ["env-filter"] }
 tauri-plugin-global-shortcut = "2"
 diffy = "0.4"
 png = "0.18"
-
-[dev-dependencies]
+zip = "9"
 tempfile = "3"
+ssh-automation = { path = "../crates/ssh-automation" }
 
 [target.'cfg(windows)'.dependencies]
 webview2-com = "0.39"
