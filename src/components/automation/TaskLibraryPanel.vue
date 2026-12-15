@@ -292,8 +292,16 @@ onMounted(() => {
                       :disabled="busyKey === keyOf(version.taskCode, version.md5)"
                       @click="download(version)"
                     >
-                      <Download class="size-3" />
-                      {{ t("automation.common.download") }}
+                      <RefreshCw
+                        v-if="busyKey === keyOf(version.taskCode, version.md5)"
+                        class="size-3 animate-spin"
+                      />
+                      <Download v-else class="size-3" />
+                      {{
+                        busyKey === keyOf(version.taskCode, version.md5)
+                          ? t("automation.tasks.downloading")
+                          : t("automation.common.download")
+                      }}
                     </Button>
                     <Button
                       v-if="version.status !== 'not_downloaded'"

@@ -16,7 +16,7 @@ import { Label } from "@/components/ui/label";
 import { useAutomationStore } from "@/stores/automation";
 import { useSettingsStore } from "@/stores/settings";
 import { useSshStore } from "@/stores/ssh";
-import { hostInputFromProfile, hostInputFromProject } from "@/lib/automation-hosts";
+import { hostInputFromProfile, resolveProjectHostInput } from "@/lib/automation-hosts";
 import { toolErrorText } from "@/lib/tool-error";
 import type { CommandParam, PackageSource, TaskCommand } from "@/types/automation";
 
@@ -297,10 +297,12 @@ async function start(): Promise<void> {
       toast.error(t("automation.run.noHosts"));
       return;
     }
-    hosts = selectedHostIndexes.value
-      .map((index) => project.hosts[index])
-      .filter(Boolean)
-      .map((host) => hostInputFromProject(host, ssh));
+    hosts = await Promise.all(
+      selectedHostIndexes.value
+        .map((index) => project.hosts[index])
+        .filter(Boolean)
+        .map((host) => resolveProjectHostInput(host, ssh)),
+    );
     if (hosts.some((host) => !host.ip || !host.username)) {
       toast.error(t("automation.run.noHosts"));
       return;
