@@ -1,6 +1,7 @@
 import { readdirSync, readFileSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
+import { createI18n } from "vue-i18n";
 import enUS from "./en-US";
 import zhCN from "./zh-CN";
 import { DB_EN_EXTRA, DB_ZH_EXTRA } from "./database-extra";
@@ -74,6 +75,28 @@ describe("locale messages", () => {
     };
     expect(collect(zhAll)).toEqual([]);
     expect(collect(enAll)).toEqual([]);
+  });
+
+  it("compiles every translation message", () => {
+    const create = createI18n as unknown as (options: Record<string, unknown>) => {
+      global: { t: (key: string, named?: Record<string, unknown>) => string };
+    };
+    const cases: Array<[string, Record<string, unknown>]> = [
+      ["zh-CN", zhAll],
+      ["en-US", enAll],
+    ];
+    for (const [locale, messages] of cases) {
+      const i18n = create({
+        legacy: false,
+        locale,
+        missingWarn: false,
+        fallbackWarn: false,
+        messages: { [locale]: messages },
+      });
+      for (const key of flattenKeys(messages)) {
+        expect(() => i18n.global.t(key, {})).not.toThrow();
+      }
+    }
   });
 
   it("has every literal translation key used by components", () => {

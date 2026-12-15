@@ -906,6 +906,52 @@ mod tests {
         assert!(audit.iter().all(|record| record.host_ip == "10.0.0.1"));
     }
 
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn live_remote_task_download_when_enabled() {
+        if std::env::var("AUTOMATION_REMOTE_TEST").ok().as_deref() != Some("1") {
+            eprintln!("skipping live remote download test (AUTOMATION_REMOTE_TEST != 1)");
+            return;
+        }
+        let dir = tempfile::tempdir().expect("tempdir");
+        let bus = event_bus();
+        let manager = AutomationManager::new(dir.path(), bus).expect("manager");
+        let url = "http://dtct-tool.mrcong.cn:300";
+        let result = manager.tasks_list(url).await;
+        assert!(
+            result.remote_error.is_none(),
+            "remote list failed: {:?}",
+            result.remote_error
+        );
+        let group = result
+            .groups
+            .iter()
+            .find(|group| !group.task_code.is_empty())
+            .expect("remote task group");
+        let version = group
+            .versions
+            .iter()
+            .find(|version| version.download_url.starts_with("http"))
+            .expect("downloadable version");
+        assert!(!version.md5.is_empty());
+        let saved = manager
+            .task_download_async(url, &version.task_code, Some(&version.md5))
+            .await
+            .expect("remote download");
+        assert_eq!(saved.0, version.task_code);
+        let source = manager
+            .task_load_source(&saved.0, &saved.1)
+            .expect("loaded downloaded source");
+        assert!(!source.commands.is_empty());
+        let after = manager.tasks_list(url).await;
+        let refreshed = after
+            .groups
+            .iter()
+            .find(|item| item.task_code == version.task_code)
+            .and_then(|item| item.versions.iter().find(|item| item.md5 == version.md5))
+            .expect("refreshed version");
+        assert_eq!(refreshed.status, "downloaded");
+    }
+
     #[test]
     fn package_export_import_roundtrip_and_validation() {
         let dir = tempfile::tempdir().expect("tempdir");

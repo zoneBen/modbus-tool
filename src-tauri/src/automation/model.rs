@@ -129,8 +129,25 @@ pub struct ProjectDto {
     pub hosts: Vec<ProjectHostDto>,
 }
 
+fn lenient_timestamp<'de, D>(deserializer: D) -> Result<i64, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    let value = serde_json::Value::deserialize(deserializer)?;
+    Ok(match value {
+        serde_json::Value::Number(number) => number.as_i64().unwrap_or(0),
+        serde_json::Value::String(text) => parse_iso_timestamp(&text),
+        _ => 0,
+    })
+}
+
+fn parse_iso_timestamp(text: &str) -> i64 {
+    time::OffsetDateTime::parse(text.trim(), &time::format_description::well_known::Rfc3339)
+        .map(|value| (value.unix_timestamp_nanos() / 1_000_000) as i64)
+        .unwrap_or(0)
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
 pub struct OnlineTaskDto {
     #[serde(default)]
     pub id: String,
@@ -146,7 +163,12 @@ pub struct OnlineTaskDto {
     pub task_type: String,
     #[serde(default)]
     pub md5: String,
-    #[serde(default)]
+    #[serde(
+        default,
+        alias = "CreatedAt",
+        alias = "createdAt",
+        deserialize_with = "lenient_timestamp"
+    )]
     pub created_at: i64,
     #[serde(default)]
     pub version: String,
@@ -354,4 +376,36 @@ pub struct HistoryPageDto {
     pub total: i64,
     pub page: i64,
     pub size: i64,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn parses_snake_case_remote_task_list() {
+        let json = r#"{
+            "data": [{
+                "id": "gmon-deploy",
+                "task_code": "gmon-deploy",
+                "name": "GPU 代理部署",
+                "author": "admin",
+                "download_url": "http://example.test/download/506c88f3",
+                "task_type": "config",
+                "md5": "506c88f3eafce2b4ab2aee784689cbf8",
+                "Size": 12125301,
+                "version": "v1.0.9",
+                "CreatedAt": "2025-12-17T16:53:45.859+08:00",
+                "UpdatedAt": "2025-12-17T16:53:45.859+08:00"
+            }]
+        }"#;
+        let page: OnlineTaskPage = serde_json::from_str(json).expect("parse remote page");
+        assert_eq!(page.data.len(), 1);
+        let task = &page.data[0];
+        assert_eq!(task.task_code, "gmon-deploy");
+        assert_eq!(task.download_url, "http://example.test/download/506c88f3");
+        assert_eq!(task.md5, "506c88f3eafce2b4ab2aee784689cbf8");
+        assert_eq!(task.version, "v1.0.9");
+        assert!(task.created_at > 1_700_000_000_000);
+    }
 }
