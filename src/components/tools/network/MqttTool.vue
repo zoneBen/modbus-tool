@@ -231,7 +231,7 @@ function entryPayload(entry: { payloadText: string; payloadHex: string }): strin
     :description="t('networkTools.tools.mqtt.description')"
     :icon="Radio"
   >
-    <div class="mx-auto flex h-full max-w-[1420px] min-h-[560px] gap-3">
+    <div class="flex h-full min-h-[560px] w-full max-w-[1420px] gap-3">
       <aside
         class="flex w-[218px] shrink-0 flex-col rounded-xl border border-hairline bg-well-soft"
       >

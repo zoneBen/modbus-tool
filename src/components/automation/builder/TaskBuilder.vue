@@ -20,6 +20,7 @@ import StepList from "@/components/automation/builder/StepList.vue";
 import TaskCard from "@/components/automation/builder/TaskCard.vue";
 import { Button } from "@/components/ui/button";
 import { buildPackageSource, sourceToDraft } from "@/lib/automation-yaml";
+import { clonePlain } from "@/lib/plain-clone";
 import {
   createUid,
   defaultDocument,
@@ -172,7 +173,7 @@ function assignDoc(next: TaskDocumentDraft): void {
 }
 
 function mutateDoc(mutator: (doc: TaskDocumentDraft) => void): void {
-  const next = structuredClone(currentDoc());
+  const next = clonePlain(currentDoc());
   mutator(next);
   assignDoc(next);
 }
@@ -209,7 +210,7 @@ function focusList(listId: string): void {
 }
 
 function handlePaletteAdd(action: StepActionKind): void {
-  const next = structuredClone(currentDoc());
+  const next = clonePlain(currentDoc());
   let target =
     activeListId.value && getListById(next, activeListId.value) ? activeListId.value : null;
   if (!target) {
@@ -235,7 +236,7 @@ function handlePaletteAdd(action: StepActionKind): void {
 function handleDrop(payload: { listId: string; index: number; data: unknown }): void {
   if (!payload.data || typeof payload.data !== "object") return;
   const data = payload.data as { kind?: string; action?: StepActionKind; uid?: string };
-  const next = structuredClone(currentDoc());
+  const next = clonePlain(currentDoc());
   const targetList = getListById(next, payload.listId);
   if (!targetList) return;
   let insertIndex = Math.max(0, Math.min(payload.index, targetList.length));
@@ -254,9 +255,6 @@ function handleDrop(payload: { listId: string; index: number; data: unknown }): 
     const location = findStepLocation(next, data.uid);
     if (!location) return;
     const [step] = location.list.splice(location.index, 1);
-    if (location.listId === payload.listId && location.index < insertIndex) {
-      insertIndex -= 1;
-    }
     insertIndex = Math.max(0, Math.min(insertIndex, targetList.length));
     targetList.splice(insertIndex, 0, step);
     selectedStepUid.value = step.uid;
@@ -274,13 +272,12 @@ function handleDrop(payload: { listId: string; index: number; data: unknown }): 
 function handleTaskDrop(data: unknown, targetIndex: number): void {
   if (!data || typeof data !== "object") return;
   const payload = data as { kind?: string; uid?: string; action?: StepActionKind };
-  const next = structuredClone(currentDoc());
+  const next = clonePlain(currentDoc());
   if (payload.kind === "task" && payload.uid) {
     const from = next.tasks.findIndex((task) => task.uid === payload.uid);
     if (from < 0) return;
     let index = targetIndex;
     const [task] = next.tasks.splice(from, 1);
-    if (from < index) index -= 1;
     index = Math.max(0, Math.min(index, next.tasks.length));
     next.tasks.splice(index, 0, task);
     assignDoc(next);
@@ -295,6 +292,16 @@ function handleTaskDrop(data: unknown, targetIndex: number): void {
     selectedStepUid.value = task.steps[0].uid;
     activeListId.value = `task:${task.uid}:steps`;
     assignDoc(next);
+  }
+}
+
+function onTaskEndDrop(event: DragEvent): void {
+  const raw = event.dataTransfer?.getData("application/x-automation");
+  if (!raw) return;
+  try {
+    handleTaskDrop(JSON.parse(raw), currentDocComputed.value.tasks.length);
+  } catch {
+    // ignore malformed drag payloads
   }
 }
 
@@ -341,7 +348,7 @@ function handleStepAction(payload: {
       return;
     }
     if (payload.action === "duplicate") {
-      const copy = structuredClone(list[index]);
+      const copy = clonePlain(list[index]);
       copy.uid = createUid("step");
       list.splice(index + 1, 0, copy);
       selectedStepUid.value = copy.uid;
@@ -511,6 +518,14 @@ watch(activeFile, (file) => {
   ensureDocFor(file);
 });
 
+watch(
+  draft,
+  () => {
+    validationOk.value = false;
+  },
+  { deep: true },
+);
+
 const inputClass =
   "h-7 w-full rounded border border-hairline bg-well px-2 text-[10.5px] outline-none focus:border-signal/40";
 </script>
@@ -552,7 +567,7 @@ const inputClass =
         @click="validateAll(true)"
       >
         <CheckCircle2 class="size-3.5" />
-        {{ t("automation.builder.validate") }}
+        {{ validating ? t("automation.builder.validating") : t("automation.builder.validate") }}
       </Button>
       <Button
         variant="outline"
@@ -580,6 +595,12 @@ const inputClass =
       class="shrink-0 border-b border-error/20 bg-error/10 px-3 py-2 text-[11px] text-error"
     >
       {{ validationError }}
+    </p>
+    <p
+      v-else-if="validationOk"
+      class="shrink-0 border-b border-signal/20 bg-signal/10 px-3 py-2 text-[11px] text-signal"
+    >
+      {{ t("automation.builder.valid") }}
     </p>
 
     <div class="flex min-h-0 flex-1">
@@ -647,12 +668,7 @@ const inputClass =
           <div
             class="flex min-h-[34px] items-center justify-center rounded-xl border border-dashed border-hairline text-[10px] text-muted-foreground"
             @dragover.prevent
-            @drop.prevent="
-              handleTaskDrop(
-                JSON.parse($event.dataTransfer?.getData('application/x-automation') || '{}'),
-                currentDocComputed.tasks.length,
-              )
-            "
+            @drop.prevent="onTaskEndDrop"
           >
             {{ t("automation.builder.addTask") }}
           </div>

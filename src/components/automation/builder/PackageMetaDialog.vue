@@ -13,6 +13,7 @@ import {
 } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
+import { clonePlain } from "@/lib/plain-clone";
 import type { CommandParam, PackageInfo, TaskCommand } from "@/types/automation";
 
 const open = defineModel<boolean>("open", { default: false });
@@ -54,7 +55,7 @@ const areaClass =
 
 function reset(): void {
   draft.info = { ...props.info };
-  draft.commands = structuredClone(props.commands);
+  draft.commands = clonePlain(props.commands);
   draft.infoText = props.infoText;
   draft.version = props.version;
   error.value = null;
@@ -147,7 +148,7 @@ function apply(): void {
   }
   emit("apply", {
     info: { ...draft.info },
-    commands: structuredClone(draft.commands),
+    commands: clonePlain(draft.commands),
     infoText: draft.infoText,
     version: draft.version,
   });

@@ -1,5 +1,7 @@
 <script setup lang="ts">
 import {
+  ChevronLeft,
+  ChevronRight,
   Download,
   FileArchive,
   FolderInput,
@@ -7,18 +9,21 @@ import {
   Play,
   Plus,
   RefreshCw,
+  Search,
   Trash2,
+  X,
 } from "@lucide/vue";
-import { onMounted, ref } from "vue";
+import { computed, onMounted, ref, watch } from "vue";
 import { useI18n } from "vue-i18n";
 import { toast } from "vue-sonner";
 import RunTaskDialog from "@/components/automation/RunTaskDialog.vue";
 import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
 import { ipc } from "@/lib/ipc";
 import { toolErrorText } from "@/lib/tool-error";
 import { useAutomationStore } from "@/stores/automation";
 import { useSettingsStore } from "@/stores/settings";
-import type { PackageSource, TaskVersion } from "@/types/automation";
+import type { PackageSource, TaskGroup, TaskVersion } from "@/types/automation";
 
 const emit = defineEmits<{
   (event: "new"): void;
@@ -34,6 +39,58 @@ const runOpen = ref(false);
 const runTaskCode = ref("");
 const runMd5 = ref("");
 const runCommand = ref<string | null>(null);
+
+const PAGE_SIZE = 8;
+const searchQuery = ref("");
+const page = ref(1);
+
+const normalizedQuery = computed(() => searchQuery.value.trim().toLowerCase());
+
+const filteredGroups = computed<TaskGroup[]>(() => {
+  const query = normalizedQuery.value;
+  if (!query) return automation.taskGroups;
+  const result: TaskGroup[] = [];
+  for (const group of automation.taskGroups) {
+    const groupText = `${group.name} ${group.taskCode}`.toLowerCase();
+    if (groupText.includes(query)) {
+      result.push(group);
+      continue;
+    }
+    const versions = group.versions.filter((version) =>
+      `${version.name} ${version.author} ${version.version} ${version.taskType} ${version.taskCode}`
+        .toLowerCase()
+        .includes(query),
+    );
+    if (versions.length) result.push({ ...group, versions });
+  }
+  return result;
+});
+
+const totalGroups = computed(() => filteredGroups.value.length);
+const totalPages = computed(() => Math.max(1, Math.ceil(totalGroups.value / PAGE_SIZE)));
+const pagedGroups = computed(() =>
+  filteredGroups.value.slice((page.value - 1) * PAGE_SIZE, page.value * PAGE_SIZE),
+);
+
+watch(normalizedQuery, () => {
+  page.value = 1;
+});
+
+watch(totalPages, (pages) => {
+  if (page.value > pages) page.value = pages;
+});
+
+function clearSearch(): void {
+  searchQuery.value = "";
+}
+
+function previousPage(): void {
+  if (page.value > 1) page.value -= 1;
+}
+
+function nextPage(): void {
+  if (page.value < totalPages.value) page.value += 1;
+}
 
 function keyOf(taskCode: string, md5: string): string {
   return `${taskCode}/${md5}`;
@@ -181,6 +238,32 @@ onMounted(() => {
       </div>
     </header>
 
+    <div class="mb-2 flex shrink-0 flex-wrap items-center gap-2">
+      <div class="relative min-w-[220px] max-w-[420px] flex-1">
+        <Search
+          class="pointer-events-none absolute left-2.5 top-1/2 size-3.5 -translate-y-1/2 text-muted-foreground"
+        />
+        <Input
+          v-model="searchQuery"
+          class="h-8 w-full rounded-lg border-hairline-strong bg-well pl-8 pr-8 text-[11px]"
+          :placeholder="t('automation.tasks.searchPlaceholder')"
+        />
+        <button
+          v-if="searchQuery"
+          type="button"
+          class="absolute right-2 top-1/2 flex size-5 -translate-y-1/2 items-center justify-center rounded text-muted-foreground hover:bg-overlay-3 hover:text-foreground"
+          :aria-label="t('automation.tasks.clearSearch')"
+          :title="t('automation.tasks.clearSearch')"
+          @click="clearSearch"
+        >
+          <X class="size-3.5" />
+        </button>
+      </div>
+      <span class="numeric text-[10.5px] text-muted-foreground">
+        {{ t("automation.tasks.totalTasks", { total: totalGroups }) }}
+      </span>
+    </div>
+
     <p
       v-if="automation.remoteError"
       class="mb-2 shrink-0 rounded-lg border border-warn/25 bg-warn/10 px-3 py-2 text-[11px] text-warn"
@@ -213,8 +296,23 @@ onMounted(() => {
         </div>
       </div>
 
+      <div
+        v-else-if="!filteredGroups.length"
+        class="flex h-full min-h-[240px] flex-col items-center justify-center gap-3 p-8 text-center"
+      >
+        <span
+          class="flex size-11 items-center justify-center rounded-2xl border border-hairline bg-well text-muted-foreground"
+        >
+          <Search class="size-5" />
+        </span>
+        <p class="text-[11px] text-muted-foreground">{{ t("automation.tasks.searchEmpty") }}</p>
+        <Button variant="outline" size="sm" class="h-8 text-[11px]" @click="clearSearch">
+          {{ t("automation.tasks.clearSearch") }}
+        </Button>
+      </div>
+
       <div v-else class="divide-y divide-hairline">
-        <section v-for="group in automation.taskGroups" :key="group.taskCode">
+        <section v-for="group in pagedGroups" :key="group.taskCode">
           <header class="flex items-center justify-between gap-2 bg-well px-3.5 py-2">
             <div class="min-w-0">
               <p class="truncate text-[12px] font-semibold">{{ group.name }}</p>
@@ -321,6 +419,40 @@ onMounted(() => {
         </section>
       </div>
     </div>
+
+    <footer
+      v-if="automation.taskGroups.length && filteredGroups.length"
+      class="mt-2 flex shrink-0 flex-wrap items-center justify-between gap-2 text-[10.5px] text-muted-foreground"
+    >
+      <span class="numeric">
+        {{ t("automation.tasks.totalTasks", { total: totalGroups }) }}
+      </span>
+      <div class="flex items-center gap-1.5">
+        <Button
+          variant="outline"
+          size="sm"
+          class="h-7 gap-1 px-2 text-[10.5px]"
+          :disabled="page <= 1"
+          @click="previousPage"
+        >
+          <ChevronLeft class="size-3.5" />
+          {{ t("automation.tasks.prevPage") }}
+        </Button>
+        <span class="numeric px-1">
+          {{ t("automation.tasks.pageInfo", { page, pages: totalPages }) }}
+        </span>
+        <Button
+          variant="outline"
+          size="sm"
+          class="h-7 gap-1 px-2 text-[10.5px]"
+          :disabled="page >= totalPages"
+          @click="nextPage"
+        >
+          {{ t("automation.tasks.nextPage") }}
+          <ChevronRight class="size-3.5" />
+        </Button>
+      </div>
+    </footer>
 
     <RunTaskDialog
       v-model:open="runOpen"

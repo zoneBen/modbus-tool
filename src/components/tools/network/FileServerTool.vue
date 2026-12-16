@@ -218,7 +218,7 @@ function formatTime(timestampMs: number): string {
     :description="t('networkTools.tools.fileserver.description')"
     :icon="Server"
   >
-    <div class="mx-auto max-w-[1120px] space-y-4">
+    <div class="w-full max-w-[1120px] space-y-4">
       <div class="space-y-3 rounded-xl border border-hairline bg-well-soft p-3">
         <div class="grid grid-cols-2 gap-2 lg:grid-cols-[minmax(0,1fr)_190px_110px_120px]">
           <div class="space-y-1.5">
