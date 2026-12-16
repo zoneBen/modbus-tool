@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { CheckCircle2, CircleStop, History, Play, XCircle } from "@lucide/vue";
+import { CheckCircle2, CircleStop, History, LoaderCircle, Play, XCircle } from "@lucide/vue";
 import { computed, nextTick, reactive, ref, watch } from "vue";
 import { useI18n } from "vue-i18n";
 import { toast } from "vue-sonner";
@@ -37,6 +37,8 @@ const settings = useSettingsStore();
 
 const loading = ref(false);
 const loadError = ref<string | null>(null);
+const starting = ref(false);
+const actionError = ref<string | null>(null);
 const source = ref<PackageSource | null>(null);
 const pickedTaskCode = ref("");
 const pickedMd5 = ref("");
@@ -140,7 +142,8 @@ function selectCommand(file: string): void {
 }
 
 async function load(): Promise<void> {
-  loading.value = true;
+  actionError.value = null;
+  if (!starting.value) loading.value = true;
   loadError.value = null;
   source.value = null;
   try {
@@ -179,7 +182,7 @@ async function load(): Promise<void> {
   } catch (cause: unknown) {
     loadError.value = toolErrorText(t, cause);
   } finally {
-    loading.value = false;
+    if (!starting.value) loading.value = false;
   }
 }
 
@@ -190,6 +193,7 @@ watch(
     pickedMd5.value = props.md5 ?? "";
     if (!isOpen) return;
     currentRunId.value = null;
+    actionError.value = null;
     void load();
   },
 );
@@ -228,6 +232,12 @@ function enumOptions(param: CommandParam): Array<{ value: string; label: string 
     });
 }
 
+function fail(message: string): null {
+  actionError.value = message;
+  toast.error(message);
+  return null;
+}
+
 function validateAndBuildParams(): Record<string, string> | null {
   const result: Record<string, string> = {};
   for (const param of activeParams.value) {
@@ -237,43 +247,36 @@ function validateAndBuildParams(): Record<string, string> | null {
     } else if (param.type === "number") {
       if (value.trim() === "") {
         if (param.required) {
-          toast.error(`${param.name}: ${t("automation.run.required")}`);
-          return null;
+          return fail(`${param.name}: ${t("automation.run.required")}`);
         }
       } else {
         const parsed = Number(value);
         if (!Number.isFinite(parsed)) {
-          toast.error(`${param.name}: ${t("automation.run.invalidNumber")}`);
-          return null;
+          return fail(`${param.name}: ${t("automation.run.invalidNumber")}`);
         }
         if (param.min !== undefined && parsed < param.min) {
-          toast.error(
+          return fail(
             `${param.name}: ${t("automation.run.numberRange", { min: param.min, max: param.max ?? "∞" })}`,
           );
-          return null;
         }
         if (param.max !== undefined && parsed > param.max) {
-          toast.error(
+          return fail(
             `${param.name}: ${t("automation.run.numberRange", { min: param.min ?? "-∞", max: param.max })}`,
           );
-          return null;
         }
       }
     } else if (param.type === "enum") {
       const allowed = enumOptions(param).map((option) => option.value);
       if (allowed.length && !allowed.includes(value)) {
-        toast.error(`${param.name}: ${t("automation.run.invalidEnum")}`);
-        return null;
+        return fail(`${param.name}: ${t("automation.run.invalidEnum")}`);
       }
     } else if (param.type === "file") {
       value = value.trim();
       if (param.required && !value) {
-        toast.error(`${param.name}: ${t("automation.run.required")}`);
-        return null;
+        return fail(`${param.name}: ${t("automation.run.required")}`);
       }
     } else if (param.required && !value.trim()) {
-      toast.error(`${param.name}: ${t("automation.run.required")}`);
-      return null;
+      return fail(`${param.name}: ${t("automation.run.required")}`);
     }
     result[param.code] = value;
   }
@@ -290,52 +293,57 @@ async function pickParamFile(param: CommandParam): Promise<void> {
 }
 
 async function start(): Promise<void> {
-  if (running.value) return;
-  if (!source.value || !resolvedTaskCode.value || !resolvedMd5.value) return;
-  const values = validateAndBuildParams();
-  if (!values) return;
-
-  let hosts: ReturnType<typeof hostInputFromProfile>[];
-  if (quick.value) {
-    if (!quickProfile.value) {
-      toast.error(t("automation.projects.noSshProfiles"));
-      return;
-    }
-    const host = hostInputFromProfile(quickProfile.value, ssh);
-    if (!host.ip || !host.username) {
-      toast.error(t("automation.run.noHosts"));
-      return;
-    }
-    hosts = [host];
-  } else {
-    const project = activeProject.value;
-    if (!project || !selectedHostIndexes.value.length) {
-      toast.error(t("automation.run.noHosts"));
-      return;
-    }
-    hosts = await Promise.all(
-      selectedHostIndexes.value
-        .map((index) => project.hosts[index])
-        .filter(Boolean)
-        .map((host) => resolveProjectHostInput(host, ssh)),
-    );
-    if (hosts.some((host) => !host.ip || !host.username)) {
-      toast.error(t("automation.run.noHosts"));
-      return;
-    }
-  }
-
-  if (
-    hosts.some(
-      (host) =>
-        (host.auth === "password" && !host.password) || (host.auth === "key" && !host.keyPath),
-    )
-  ) {
-    toast.error(t("automation.run.missingCredential"));
-    return;
-  }
-
+  if (starting.value || running.value) return;
+  actionError.value = null;
+  starting.value = true;
   try {
+    if (loading.value || !source.value || !resolvedTaskCode.value || !resolvedMd5.value) {
+      fail(t("automation.run.notReady"));
+      return;
+    }
+    const values = validateAndBuildParams();
+    if (!values) return;
+
+    let hosts: ReturnType<typeof hostInputFromProfile>[];
+    if (quick.value) {
+      if (!quickProfile.value) {
+        fail(t("automation.projects.noSshProfiles"));
+        return;
+      }
+      const host = hostInputFromProfile(quickProfile.value, ssh);
+      if (!host.ip || !host.username) {
+        fail(t("automation.run.noHosts"));
+        return;
+      }
+      hosts = [host];
+    } else {
+      const project = activeProject.value;
+      if (!project || !selectedHostIndexes.value.length) {
+        fail(t("automation.run.noHosts"));
+        return;
+      }
+      hosts = await Promise.all(
+        selectedHostIndexes.value
+          .map((index) => project.hosts[index])
+          .filter(Boolean)
+          .map((host) => resolveProjectHostInput(host, ssh)),
+      );
+      if (hosts.some((host) => !host.ip || !host.username)) {
+        fail(t("automation.run.noHosts"));
+        return;
+      }
+    }
+
+    if (
+      hosts.some(
+        (host) =>
+          (host.auth === "password" && !host.password) || (host.auth === "key" && !host.keyPath),
+      )
+    ) {
+      fail(t("automation.run.missingCredential"));
+      return;
+    }
+
     const info = await automation.startRun({
       taskCode: resolvedTaskCode.value,
       md5: resolvedMd5.value,
@@ -357,7 +365,9 @@ async function start(): Promise<void> {
     });
     currentRunId.value = info.runId;
   } catch (cause: unknown) {
-    toast.error(toolErrorText(t, cause));
+    fail(toolErrorText(t, cause));
+  } finally {
+    starting.value = false;
   }
 }
 
@@ -710,15 +720,29 @@ watch(
               <p class="text-[10px] text-muted-foreground">{{ t("automation.run.dryRunHint") }}</p>
             </div>
 
+            <p
+              v-if="starting"
+              class="flex items-center gap-2 rounded-lg border border-warn/25 bg-warn/10 px-3 py-2 text-[11px] text-warn"
+            >
+              <LoaderCircle class="size-3.5 animate-spin" />
+              {{ t("automation.run.busyHint") }}
+            </p>
+            <p
+              v-if="actionError"
+              class="rounded-lg border border-error/25 bg-error/10 px-2.5 py-2 text-[11px] text-error"
+            >
+              {{ actionError }}
+            </p>
             <div class="flex items-center gap-2">
               <Button
                 size="sm"
                 class="h-8 gap-1.5 text-[11.5px]"
-                :disabled="running"
+                :disabled="running || starting"
                 @click="start"
               >
-                <Play class="size-3.5" />
-                {{ t("automation.run.start") }}
+                <LoaderCircle v-if="starting" class="size-3.5 animate-spin" />
+                <Play v-else class="size-3.5" />
+                {{ starting ? t("automation.run.starting") : t("automation.run.start") }}
               </Button>
               <Button
                 v-if="running"

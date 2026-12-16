@@ -232,6 +232,18 @@ fn validate_file_name(name: &str) -> ToolResult<()> {
     Ok(())
 }
 
+fn normalized_package_version(source: &PackageSourceDto) -> String {
+    if source.version.trim().is_empty() {
+        if source.info.version.trim().is_empty() {
+            "v1.0".to_owned()
+        } else {
+            source.info.version.trim().to_owned()
+        }
+    } else {
+        source.version.trim().to_owned()
+    }
+}
+
 pub fn write_package_source(dir: &Path, source: &PackageSourceDto) -> ToolResult<()> {
     fs::create_dir_all(dir)
         .map_err(|error| ToolErrorDto::new("packageWrite", error.to_string()))?;
@@ -247,15 +259,7 @@ pub fn write_package_source(dir: &Path, source: &PackageSourceDto) -> ToolResult
     };
     fs::write(dir.join("info.txt"), info_text)
         .map_err(|error| ToolErrorDto::new("packageWrite", error.to_string()))?;
-    let version = if source.version.trim().is_empty() {
-        if source.info.version.trim().is_empty() {
-            "v1.0".to_owned()
-        } else {
-            source.info.version.clone()
-        }
-    } else {
-        source.version.clone()
-    };
+    let version = normalized_package_version(source);
     fs::write(dir.join("version.txt"), version)
         .map_err(|error| ToolErrorDto::new("packageWrite", error.to_string()))?;
     for (name, content) in &source.files {
@@ -339,44 +343,47 @@ pub fn save_authored_package(
         validate_file_name(name)?;
     }
 
-    let package = FilePackage::from_source(source);
-    let json = serde_json::to_string_pretty(&package)
-        .map_err(|error| ToolErrorDto::new("packageWrite", error.to_string()))?;
-    let mut hasher = Md5::new();
-    hasher.update(json.as_bytes());
-    for (name, content) in &source.files {
-        hasher.update(name.as_bytes());
-        hasher.update([0]);
-        hasher.update(content.as_bytes());
-        hasher.update([0]);
-    }
-    hasher.update(source.info_text.as_bytes());
-    let md5 = hex::encode(hasher.finalize());
+    // Authored local packages use a deterministic directory id derived from
+    // task_code + version instead of a content hash. Re-saving edits keeps the
+    // same local path, so files copied into the package directory (installers,
+    // attachments, subdirectories) are preserved in place.
+    let version = normalized_package_version(source);
+    let hash_input = format!("{task_code}\0{version}");
+    let md5 = hex::encode(Md5::digest(hash_input.as_bytes()));
     let dest = tasks_dir.join(task_code).join(&md5);
-
-    // Replace previously authored versions of this task; keep downloaded ones.
-    if let Ok(entries) = fs::read_dir(tasks_dir.join(task_code)) {
-        for entry in entries.flatten() {
-            let path = entry.path();
-            if path.is_dir() && path.join(AUTHORED_MARKER).exists() {
-                let _ = fs::remove_dir_all(&path);
-            }
-        }
-    }
-    if dest.exists() {
-        fs::remove_dir_all(&dest)
-            .map_err(|error| ToolErrorDto::new("packageWrite", error.to_string()))?;
-    }
     fs::create_dir_all(&dest)
         .map_err(|error| ToolErrorDto::new("packageWrite", error.to_string()))?;
+
+    // Copy non-package extras from a base package and from any previously
+    // authored version before removing stale authored directories.
+    let mut extra_sources: Vec<PathBuf> = Vec::new();
     if let (Some(base_code), Some(base_md5)) = (&source.base_task_code, &source.base_md5)
         && safe_segment(base_code)
         && safe_segment(base_md5)
     {
         let base_dir = tasks_dir.join(base_code).join(base_md5);
         if base_dir.exists() && base_dir != dest {
-            let _ = copy_extra_files(&base_dir, &dest);
+            extra_sources.push(base_dir);
         }
+    }
+    let mut stale_authored: Vec<PathBuf> = Vec::new();
+    if let Ok(entries) = fs::read_dir(tasks_dir.join(task_code)) {
+        for entry in entries.flatten() {
+            let path = entry.path();
+            if !path.is_dir() || path == dest || !path.join(AUTHORED_MARKER).exists() {
+                continue;
+            }
+            if !extra_sources.contains(&path) {
+                extra_sources.push(path.clone());
+            }
+            stale_authored.push(path);
+        }
+    }
+    for source_dir in &extra_sources {
+        copy_extra_files(source_dir, &dest)?;
+    }
+    for path in stale_authored {
+        let _ = fs::remove_dir_all(&path);
     }
     write_package_source(&dest, source)?;
     fs::write(dest.join(AUTHORED_MARKER), b"1")
