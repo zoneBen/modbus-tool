@@ -59,7 +59,7 @@ async function captureNow(): Promise<void> {
     :description="t('screenshot.description')"
     :icon="Camera"
   >
-    <div class="mx-auto max-w-[860px] space-y-4">
+    <div class="w-full max-w-[860px] space-y-4">
       <section class="rounded-xl border border-hairline bg-well-soft p-4">
         <div class="flex items-center gap-2">
           <Keyboard class="size-4 text-signal" />

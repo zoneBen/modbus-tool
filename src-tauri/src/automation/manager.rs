@@ -407,11 +407,26 @@ impl AutomationManager {
         overrides.insert("task_code".into(), input.task_code.clone());
         overrides.insert("task_md5".into(), input.md5.clone());
         overrides.insert("command".into(), command_name.clone());
-        overrides.insert("app_root".into(), package_dir.to_string_lossy().to_string());
-        overrides.insert(
-            "backup_root".into(),
-            format!("{}/", backup_dir.to_string_lossy()),
+        // Task scripts use `${.app_root}<file>` directly (without an extra
+        // separator), matching the original assistant convention. Keep a
+        // normalized forward-slash path with a trailing slash so concatenation
+        // resolves to `<package_dir>/<file>` on Windows and Unix alike.
+        let app_root = format!(
+            "{}/",
+            package_dir
+                .to_string_lossy()
+                .replace('\\', "/")
+                .trim_end_matches('/')
         );
+        overrides.insert("app_root".into(), app_root);
+        let backup_root = format!(
+            "{}/",
+            backup_dir
+                .to_string_lossy()
+                .replace('\\', "/")
+                .trim_end_matches('/')
+        );
+        overrides.insert("backup_root".into(), backup_root);
         overrides.insert("run_id".into(), run_id.clone());
         overrides.insert(
             "project_id".into(),
@@ -773,6 +788,9 @@ mod tests {
         register: out
       - set_fact:
           greeting: hello
+      - upload:
+          src: "${.app_root}task.yaml"
+          dst: "/tmp/task.yaml"
       - assert:
           that: 'greeting == "hello"'
 "#
@@ -877,6 +895,13 @@ mod tests {
         assert_eq!(history.status, "success");
         assert_eq!(history.task_code, "demo-task");
         assert!(history.output_log.contains("Would run: echo hello"));
+        assert!(
+            history
+                .output_log
+                .contains(&format!("{}/task.yaml", saved.1)),
+            "app_root must end with a separator: {}",
+            history.output_log
+        );
         let log_dir = dir
             .path()
             .join("automation")
@@ -892,7 +917,7 @@ mod tests {
         let audit = manager
             .host_audit_list(Some(&info.run_id), None, None)
             .expect("audit");
-        assert_eq!(audit.len(), 3, "three steps should be audited: {audit:?}");
+        assert_eq!(audit.len(), 4, "four steps should be audited: {audit:?}");
         assert!(
             audit
                 .iter()

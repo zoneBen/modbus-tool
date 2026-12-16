@@ -73,6 +73,7 @@ function onDrop(event: DragEvent): void {
 <template>
   <article
     class="rounded-xl border bg-well-soft transition-all"
+    :data-task-uid="task.uid"
     :class="[
       selected
         ? 'border-signal/40 shadow-sm shadow-signal/10'

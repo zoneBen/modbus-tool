@@ -78,21 +78,26 @@ function onDrop(event: DragEvent): void {
 <template>
   <div
     class="group relative rounded-lg border transition-all"
+    :data-step-uid="step.uid"
+    :data-step-action="step.action"
     :class="[
       selected
         ? 'border-signal/45 bg-signal/5 shadow-sm shadow-signal/10'
         : 'border-hairline bg-well hover:border-hairline-strong',
       dragOver ? 'ring-2 ring-signal/40' : '',
     ]"
-    draggable="true"
-    @dragstart="onDragStart"
     @dragover="onDragOver"
     @dragleave="dragOver = false"
     @drop="onDrop"
     @click="emit('select')"
   >
     <div class="flex items-start gap-1.5 px-2 py-1.5">
-      <span class="mt-0.5 cursor-grab text-muted-foreground/60 group-hover:text-muted-foreground">
+      <span
+        class="mt-0.5 inline-flex cursor-grab text-muted-foreground/60 hover:text-foreground group-hover:text-muted-foreground active:cursor-grabbing"
+        draggable="true"
+        @dragstart.stop="onDragStart"
+        @click.stop
+      >
         <GripVertical class="size-3.5" />
       </span>
       <span class="min-w-0 flex-1">

@@ -64,15 +64,18 @@ function onDragStart(event: DragEvent, action: StepActionKind): void {
       <span class="numeric text-[10px] text-muted-foreground">{{ ACTION_META.length }}</span>
     </header>
     <div class="scrollbar-thin min-h-0 flex-1 space-y-1.5 overflow-y-auto p-2.5">
-      <button
+      <div
         v-for="meta in ACTION_META"
         :key="meta.kind"
-        type="button"
+        role="button"
+        tabindex="0"
         draggable="true"
-        class="group flex w-full cursor-grab items-start gap-2 rounded-lg border border-hairline bg-well-soft px-2 py-2 text-left transition-colors hover:border-signal/30 hover:bg-well active:cursor-grabbing"
+        class="group flex w-full cursor-grab items-start gap-2 rounded-lg border border-hairline bg-well-soft px-2 py-2 text-left transition-colors hover:border-signal/30 hover:bg-well focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-signal/40 active:cursor-grabbing"
         :title="t(meta.descriptionKey)"
         @dragstart="onDragStart($event, meta.kind)"
         @click="emit('add', meta.kind)"
+        @keydown.enter.prevent="emit('add', meta.kind)"
+        @keydown.space.prevent="emit('add', meta.kind)"
       >
         <span
           class="mt-0.5 flex size-6 shrink-0 items-center justify-center rounded-md border border-hairline bg-well text-muted-foreground transition-colors group-hover:border-signal/30 group-hover:text-signal"
@@ -85,7 +88,7 @@ function onDragStart(event: DragEvent, action: StepActionKind): void {
             {{ t(meta.descriptionKey) }}
           </span>
         </span>
-      </button>
+      </div>
       <p class="px-1 pt-1 text-[9.5px] leading-relaxed text-muted-foreground">
         {{ t("automation.builder.selectStepHint") }}
       </p>
