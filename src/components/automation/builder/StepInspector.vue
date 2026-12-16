@@ -108,9 +108,12 @@ const lineStateOptions = computed(() => [
 
       <template v-if="step.action === 'run'">
         <div class="space-y-1">
-          <label class="text-[10px] text-muted-foreground">
-            {{ t("automation.builder.fields.runCommand") }}
-          </label>
+          <div class="flex items-center justify-between gap-2">
+            <label class="text-[10px] text-muted-foreground">
+              {{ t("automation.builder.fields.runCommand") }}
+            </label>
+            <VariablePicker :delims="delims" />
+          </div>
           <textarea
             :value="step.run"
             rows="5"
@@ -719,9 +722,12 @@ const lineStateOptions = computed(() => [
 
       <template v-else-if="step.action === 'if'">
         <div class="space-y-1">
-          <label class="text-[10px] text-muted-foreground">
-            {{ t("automation.builder.fields.ifExpr") }}
-          </label>
+          <div class="flex items-center justify-between gap-2">
+            <label class="text-[10px] text-muted-foreground">
+              {{ t("automation.builder.fields.ifExpr") }}
+            </label>
+            <VariablePicker mode="expr" />
+          </div>
           <textarea
             :value="step.ifExpr"
             rows="3"

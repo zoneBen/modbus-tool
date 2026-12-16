@@ -214,6 +214,9 @@ export const ZH_AUTOMATION = {
       clearFile: "清除文件",
       filePlaceholder: "选择或填写本地文件路径",
       fileHint: "选择本地安装包/文件，其绝对路径会作为参数变量传给任务（可在上传步骤中引用）。",
+      starting: "正在启动…",
+      busyHint: "正在提交运行请求，请稍候；后台繁忙时按钮将保持禁用。",
+      notReady: "任务尚未加载完成，请稍候重试",
       close: "关闭",
       viewHistory: "查看审计记录",
       noLogs: "等待执行输出…",
@@ -754,6 +757,10 @@ export const EN_AUTOMATION = {
       filePlaceholder: "Choose or enter a local file path",
       fileHint:
         "Select a local installer/file; its absolute path is passed to the task as a parameter variable for use in upload steps.",
+      starting: "Starting…",
+      busyHint:
+        "Submitting the run request, please wait; the button stays disabled while the backend is busy.",
+      notReady: "The task is not ready yet, please wait and try again",
       close: "Close",
       viewHistory: "View audit records",
       noLogs: "Waiting for output…",

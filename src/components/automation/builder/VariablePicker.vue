@@ -179,7 +179,7 @@ function groupLabel(group: VariableGroup): string {
     <Teleport to="body">
       <div v-if="open" class="fixed inset-0 z-[95]" data-variable-picker @mousedown.prevent="close">
         <div
-          class="fixed z-[96] flex max-h-[430px] w-[336px] flex-col overflow-hidden rounded-xl border border-hairline-strong bg-overlay-1 shadow-xl shadow-black/25"
+          class="fixed z-[101] flex max-h-[430px] w-[340px] flex-col overflow-hidden rounded-xl border border-hairline-strong bg-popover text-popover-foreground shadow-2xl shadow-black/30 ring-1 ring-black/5"
           :style="panelStyle"
           @mousedown.stop
           @click.stop

@@ -858,6 +858,59 @@ mod tests {
         }
     }
 
+    #[test]
+    fn authored_save_path_is_stable_and_preserves_extra_files() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let bus = event_bus();
+        let manager = AutomationManager::new(dir.path(), bus).expect("manager");
+        let first = manager.task_save(source()).expect("first save");
+        let first_dir = manager.paths.task_version_dir(&first.0, &first.1);
+        let installer = first_dir.join("installer.bin");
+        fs::write(&installer, [0u8, 1, 2, 255]).expect("write installer");
+        fs::create_dir_all(first_dir.join("payloads")).expect("mkdir payloads");
+        fs::write(first_dir.join("payloads/data.txt"), "keep me").expect("write nested");
+
+        let mut edited = source();
+        edited.files.insert(
+            "task.yaml".to_owned(),
+            "tasks:\n  - name: edited\n    steps:\n      - run: echo edited\n".to_owned(),
+        );
+        let second = manager.task_save(edited).expect("second save");
+        assert_eq!(second.1, first.1, "same code+version keeps same hash");
+        assert_eq!(
+            manager.paths.task_version_dir(&second.0, &second.1),
+            first_dir
+        );
+        assert_eq!(
+            fs::read(&installer).expect("installer preserved"),
+            vec![0u8, 1, 2, 255]
+        );
+        assert_eq!(
+            fs::read_to_string(first_dir.join("payloads/data.txt")).expect("nested preserved"),
+            "keep me"
+        );
+        let loaded = manager
+            .task_load_source(&second.0, &second.1)
+            .expect("load edited");
+        assert!(loaded.files["task.yaml"].contains("echo edited"));
+
+        let mut next_version = source();
+        next_version.info.version = "v2.0".to_owned();
+        next_version.version = "v2.0".to_owned();
+        let third = manager.task_save(next_version).expect("version bump save");
+        assert_ne!(third.1, first.1, "new version changes hash");
+        assert!(!first_dir.exists(), "old authored dir is replaced");
+        let third_dir = manager.paths.task_version_dir(&third.0, &third.1);
+        assert_eq!(
+            fs::read(third_dir.join("installer.bin")).expect("installer carried over"),
+            vec![0u8, 1, 2, 255]
+        );
+        assert_eq!(
+            fs::read_to_string(third_dir.join("payloads/data.txt")).expect("nested carried over"),
+            "keep me"
+        );
+    }
+
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     async fn dry_run_saves_history_logs_and_host_audit() {
         let dir = tempfile::tempdir().expect("tempdir");
