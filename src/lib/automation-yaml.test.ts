@@ -283,4 +283,26 @@ describe("automation visual builder YAML", () => {
     expect(roundStep.thenSteps[0].elseSteps[0].run).toBe("echo inner-else");
     expect(roundStep.elseSteps[0].run).toBe("echo outer-else");
   });
+
+  it("preserves file-type command parameters in package source", () => {
+    const draft = defaultPackageDraft();
+    const command = draft.commands[0];
+    command.params = [
+      {
+        name: "安装包",
+        code: "installer",
+        type: "file",
+        enumValues: "",
+        default: "",
+        required: true,
+        description: "选择要安装的本地安装包",
+      },
+    ];
+    const source = buildPackageSource(draft);
+    expect(source.commands[0].params[0]).toMatchObject({
+      code: "installer",
+      type: "file",
+      required: true,
+    });
+  });
 });

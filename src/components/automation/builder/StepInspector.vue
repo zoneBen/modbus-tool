@@ -2,9 +2,12 @@
 import { Plus, Trash2 } from "@lucide/vue";
 import { computed } from "vue";
 import { useI18n } from "vue-i18n";
+import VariablePicker from "@/components/automation/builder/VariablePicker.vue";
 import type { FactRowDraft, StepDraft } from "@/types/automation";
 
-const props = defineProps<{ step: StepDraft | null }>();
+const props = withDefaults(defineProps<{ step: StepDraft | null; delims?: string }>(), {
+  delims: "dollar",
+});
 const emit = defineEmits<{ (event: "update", patch: Partial<StepDraft>): void }>();
 
 const { t } = useI18n();
@@ -155,9 +158,12 @@ const lineStateOptions = computed(() => [
 
       <template v-else-if="step.action === 'upload' || step.action === 'download'">
         <div class="space-y-1">
-          <label class="text-[10px] text-muted-foreground">{{
-            t("automation.builder.fields.src")
-          }}</label>
+          <div class="flex items-center justify-between gap-2">
+            <label class="text-[10px] text-muted-foreground">{{
+              t("automation.builder.fields.src")
+            }}</label>
+            <VariablePicker :delims="delims" />
+          </div>
           <input
             :value="step.action === 'upload' ? step.uploadSrc : step.downloadSrc"
             :class="inputClass"
@@ -165,9 +171,12 @@ const lineStateOptions = computed(() => [
           />
         </div>
         <div class="space-y-1">
-          <label class="text-[10px] text-muted-foreground">{{
-            t("automation.builder.fields.dst")
-          }}</label>
+          <div class="flex items-center justify-between gap-2">
+            <label class="text-[10px] text-muted-foreground">{{
+              t("automation.builder.fields.dst")
+            }}</label>
+            <VariablePicker :delims="delims" />
+          </div>
           <input
             :value="step.action === 'upload' ? step.uploadDst : step.downloadDst"
             :class="inputClass"
@@ -195,9 +204,12 @@ const lineStateOptions = computed(() => [
         </div>
         <template v-if="step.waitMode === 'file'">
           <div class="space-y-1">
-            <label class="text-[10px] text-muted-foreground">{{
-              t("automation.builder.fields.waitFile")
-            }}</label>
+            <div class="flex items-center justify-between gap-2">
+              <label class="text-[10px] text-muted-foreground">{{
+                t("automation.builder.fields.waitFile")
+              }}</label>
+              <VariablePicker :delims="delims" />
+            </div>
             <input
               :value="step.waitFile"
               :class="inputClass"
@@ -205,9 +217,12 @@ const lineStateOptions = computed(() => [
             />
           </div>
           <div class="space-y-1">
-            <label class="text-[10px] text-muted-foreground">{{
-              t("automation.builder.fields.waitContains")
-            }}</label>
+            <div class="flex items-center justify-between gap-2">
+              <label class="text-[10px] text-muted-foreground">{{
+                t("automation.builder.fields.waitContains")
+              }}</label>
+              <VariablePicker :delims="delims" />
+            </div>
             <input
               :value="step.waitContains"
               :class="inputClass"
@@ -215,9 +230,12 @@ const lineStateOptions = computed(() => [
             />
           </div>
           <div class="space-y-1">
-            <label class="text-[10px] text-muted-foreground">{{
-              t("automation.builder.fields.waitContainsAny")
-            }}</label>
+            <div class="flex items-center justify-between gap-2">
+              <label class="text-[10px] text-muted-foreground">{{
+                t("automation.builder.fields.waitContainsAny")
+              }}</label>
+              <VariablePicker :delims="delims" />
+            </div>
             <textarea
               :value="step.waitContainsAny"
               rows="2"
@@ -226,9 +244,12 @@ const lineStateOptions = computed(() => [
             />
           </div>
           <div class="space-y-1">
-            <label class="text-[10px] text-muted-foreground">{{
-              t("automation.builder.fields.waitRegex")
-            }}</label>
+            <div class="flex items-center justify-between gap-2">
+              <label class="text-[10px] text-muted-foreground">{{
+                t("automation.builder.fields.waitRegex")
+              }}</label>
+              <VariablePicker :delims="delims" />
+            </div>
             <input
               :value="step.waitRegex"
               :class="inputClass"
@@ -238,9 +259,12 @@ const lineStateOptions = computed(() => [
         </template>
         <template v-else-if="step.waitMode === 'process'">
           <div class="space-y-1">
-            <label class="text-[10px] text-muted-foreground">{{
-              t("automation.builder.fields.waitProcess")
-            }}</label>
+            <div class="flex items-center justify-between gap-2">
+              <label class="text-[10px] text-muted-foreground">{{
+                t("automation.builder.fields.waitProcess")
+              }}</label>
+              <VariablePicker :delims="delims" />
+            </div>
             <input
               :value="step.waitProcess"
               :class="inputClass"
@@ -269,9 +293,12 @@ const lineStateOptions = computed(() => [
         </template>
         <template v-else-if="step.waitMode === 'command'">
           <div class="space-y-1">
-            <label class="text-[10px] text-muted-foreground">{{
-              t("automation.builder.fields.waitCommand")
-            }}</label>
+            <div class="flex items-center justify-between gap-2">
+              <label class="text-[10px] text-muted-foreground">{{
+                t("automation.builder.fields.waitCommand")
+              }}</label>
+              <VariablePicker :delims="delims" />
+            </div>
             <input
               :value="step.waitCommand"
               :class="inputClass"
@@ -356,9 +383,12 @@ const lineStateOptions = computed(() => [
 
       <template v-else-if="step.action === 'kill_process'">
         <div class="space-y-1">
-          <label class="text-[10px] text-muted-foreground">{{
-            t("automation.builder.fields.killPattern")
-          }}</label>
+          <div class="flex items-center justify-between gap-2">
+            <label class="text-[10px] text-muted-foreground">{{
+              t("automation.builder.fields.killPattern")
+            }}</label>
+            <VariablePicker :delims="delims" />
+          </div>
           <input
             :value="step.killPattern"
             :class="inputClass"
@@ -379,9 +409,12 @@ const lineStateOptions = computed(() => [
 
       <template v-else-if="step.action === 'template'">
         <div class="space-y-1">
-          <label class="text-[10px] text-muted-foreground">{{
-            t("automation.builder.fields.templateSrc")
-          }}</label>
+          <div class="flex items-center justify-between gap-2">
+            <label class="text-[10px] text-muted-foreground">{{
+              t("automation.builder.fields.templateSrc")
+            }}</label>
+            <VariablePicker :delims="delims" />
+          </div>
           <input
             :value="step.templateSrc"
             :class="inputClass"
@@ -389,9 +422,12 @@ const lineStateOptions = computed(() => [
           />
         </div>
         <div class="space-y-1">
-          <label class="text-[10px] text-muted-foreground">{{
-            t("automation.builder.fields.templateContent")
-          }}</label>
+          <div class="flex items-center justify-between gap-2">
+            <label class="text-[10px] text-muted-foreground">{{
+              t("automation.builder.fields.templateContent")
+            }}</label>
+            <VariablePicker :delims="delims" />
+          </div>
           <textarea
             :value="step.templateContent"
             rows="4"
@@ -400,9 +436,12 @@ const lineStateOptions = computed(() => [
           />
         </div>
         <div class="space-y-1">
-          <label class="text-[10px] text-muted-foreground">{{
-            t("automation.builder.fields.templateDst")
-          }}</label>
+          <div class="flex items-center justify-between gap-2">
+            <label class="text-[10px] text-muted-foreground">{{
+              t("automation.builder.fields.templateDst")
+            }}</label>
+            <VariablePicker :delims="delims" />
+          </div>
           <input
             :value="step.templateDst"
             :class="inputClass"
@@ -453,9 +492,12 @@ const lineStateOptions = computed(() => [
           </div>
         </div>
         <div class="space-y-1">
-          <label class="text-[10px] text-muted-foreground">{{
-            t("automation.builder.fields.templateValidate")
-          }}</label>
+          <div class="flex items-center justify-between gap-2">
+            <label class="text-[10px] text-muted-foreground">{{
+              t("automation.builder.fields.templateValidate")
+            }}</label>
+            <VariablePicker :delims="delims" />
+          </div>
           <input
             :value="step.templateValidate"
             :class="inputClass"
@@ -466,9 +508,12 @@ const lineStateOptions = computed(() => [
 
       <template v-else-if="step.action === 'lineinfile'">
         <div class="space-y-1">
-          <label class="text-[10px] text-muted-foreground">{{
-            t("automation.builder.fields.linePath")
-          }}</label>
+          <div class="flex items-center justify-between gap-2">
+            <label class="text-[10px] text-muted-foreground">{{
+              t("automation.builder.fields.linePath")
+            }}</label>
+            <VariablePicker :delims="delims" />
+          </div>
           <input
             :value="step.linePath"
             :class="inputClass"
@@ -476,9 +521,12 @@ const lineStateOptions = computed(() => [
           />
         </div>
         <div class="space-y-1">
-          <label class="text-[10px] text-muted-foreground">{{
-            t("automation.builder.fields.lineLine")
-          }}</label>
+          <div class="flex items-center justify-between gap-2">
+            <label class="text-[10px] text-muted-foreground">{{
+              t("automation.builder.fields.lineLine")
+            }}</label>
+            <VariablePicker :delims="delims" />
+          </div>
           <input
             :value="step.lineLine"
             :class="inputClass"
@@ -486,9 +534,12 @@ const lineStateOptions = computed(() => [
           />
         </div>
         <div class="space-y-1">
-          <label class="text-[10px] text-muted-foreground">{{
-            t("automation.builder.fields.lineRegexp")
-          }}</label>
+          <div class="flex items-center justify-between gap-2">
+            <label class="text-[10px] text-muted-foreground">{{
+              t("automation.builder.fields.lineRegexp")
+            }}</label>
+            <VariablePicker :delims="delims" />
+          </div>
           <input
             :value="step.lineRegexp"
             :class="inputClass"
@@ -516,9 +567,12 @@ const lineStateOptions = computed(() => [
             </select>
           </div>
           <div class="space-y-1">
-            <label class="text-[10px] text-muted-foreground">{{
-              t("automation.builder.fields.lineInsertAfter")
-            }}</label>
+            <div class="flex items-center justify-between gap-2">
+              <label class="text-[10px] text-muted-foreground">{{
+                t("automation.builder.fields.lineInsertAfter")
+              }}</label>
+              <VariablePicker :delims="delims" />
+            </div>
             <input
               :value="step.lineInsertAfter"
               :class="inputClass"
@@ -582,9 +636,12 @@ const lineStateOptions = computed(() => [
 
       <template v-else-if="step.action === 'set_fact'">
         <div class="space-y-1.5">
-          <label class="text-[10px] text-muted-foreground">{{
-            t("automation.builder.fields.factRows")
-          }}</label>
+          <div class="flex items-center justify-between gap-2">
+            <label class="text-[10px] text-muted-foreground">{{
+              t("automation.builder.fields.factRows")
+            }}</label>
+            <VariablePicker :delims="delims" />
+          </div>
           <div
             v-for="(row, index) in step.factRows"
             :key="index"
@@ -636,9 +693,12 @@ const lineStateOptions = computed(() => [
 
       <template v-else-if="step.action === 'assert'">
         <div class="space-y-1">
-          <label class="text-[10px] text-muted-foreground">{{
-            t("automation.builder.fields.assertThat")
-          }}</label>
+          <div class="flex items-center justify-between gap-2">
+            <label class="text-[10px] text-muted-foreground">{{
+              t("automation.builder.fields.assertThat")
+            }}</label>
+            <VariablePicker mode="expr" />
+          </div>
           <input
             :value="step.assertThat"
             :class="inputClass"
@@ -731,9 +791,12 @@ const lineStateOptions = computed(() => [
           </div>
           <div class="grid grid-cols-2 gap-2">
             <label class="space-y-1">
-              <span class="text-[10px] text-muted-foreground">{{
-                t("automation.builder.fields.creates")
-              }}</span>
+              <span
+                class="flex items-center justify-between gap-2 text-[10px] text-muted-foreground"
+              >
+                <span>{{ t("automation.builder.fields.creates") }}</span>
+                <VariablePicker :delims="delims" />
+              </span>
               <input
                 :value="step.creates"
                 :class="inputClass"
@@ -741,9 +804,12 @@ const lineStateOptions = computed(() => [
               />
             </label>
             <label class="space-y-1">
-              <span class="text-[10px] text-muted-foreground">{{
-                t("automation.builder.fields.removes")
-              }}</span>
+              <span
+                class="flex items-center justify-between gap-2 text-[10px] text-muted-foreground"
+              >
+                <span>{{ t("automation.builder.fields.removes") }}</span>
+                <VariablePicker :delims="delims" />
+              </span>
               <input
                 :value="step.removes"
                 :class="inputClass"
@@ -790,9 +856,10 @@ const lineStateOptions = computed(() => [
             </label>
           </div>
           <label class="block space-y-1">
-            <span class="text-[10px] text-muted-foreground">{{
-              t("automation.builder.fields.until")
-            }}</span>
+            <span class="flex items-center justify-between gap-2 text-[10px] text-muted-foreground">
+              <span>{{ t("automation.builder.fields.until") }}</span>
+              <VariablePicker mode="expr" />
+            </span>
             <input
               :value="step.until"
               :class="inputClass"
@@ -800,9 +867,10 @@ const lineStateOptions = computed(() => [
             />
           </label>
           <label class="block space-y-1">
-            <span class="text-[10px] text-muted-foreground">{{
-              t("automation.builder.fields.changedWhen")
-            }}</span>
+            <span class="flex items-center justify-between gap-2 text-[10px] text-muted-foreground">
+              <span>{{ t("automation.builder.fields.changedWhen") }}</span>
+              <VariablePicker mode="expr" />
+            </span>
             <input
               :value="step.changedWhen"
               :class="inputClass"
@@ -810,9 +878,10 @@ const lineStateOptions = computed(() => [
             />
           </label>
           <label class="block space-y-1">
-            <span class="text-[10px] text-muted-foreground">{{
-              t("automation.builder.fields.failedWhen")
-            }}</span>
+            <span class="flex items-center justify-between gap-2 text-[10px] text-muted-foreground">
+              <span>{{ t("automation.builder.fields.failedWhen") }}</span>
+              <VariablePicker mode="expr" />
+            </span>
             <input
               :value="step.failedWhen"
               :class="inputClass"
@@ -851,9 +920,10 @@ const lineStateOptions = computed(() => [
             </label>
           </div>
           <label v-if="step.loopMode === 'expr'" class="block space-y-1">
-            <span class="text-[10px] text-muted-foreground">{{
-              t("automation.builder.fields.loopExpr")
-            }}</span>
+            <span class="flex items-center justify-between gap-2 text-[10px] text-muted-foreground">
+              <span>{{ t("automation.builder.fields.loopExpr") }}</span>
+              <VariablePicker mode="expr" />
+            </span>
             <input
               :value="step.loopExpr"
               :class="inputClass"

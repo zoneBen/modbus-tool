@@ -473,7 +473,9 @@ function parseParam(raw: Partial<CommandParam>): CommandParam {
     name: raw.name ?? "",
     code: raw.code ?? "",
     type:
-      raw.type === "number" || raw.type === "boolean" || raw.type === "enum" ? raw.type : "string",
+      raw.type === "number" || raw.type === "boolean" || raw.type === "enum" || raw.type === "file"
+        ? raw.type
+        : "string",
     enumValues: raw.enumValues,
     default: raw.default ?? "",
     required: Boolean(raw.required),

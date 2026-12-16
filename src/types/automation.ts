@@ -81,7 +81,7 @@ export interface PackageInfo {
 export interface CommandParam {
   name: string;
   code: string;
-  type: "string" | "number" | "boolean" | "enum";
+  type: "string" | "number" | "boolean" | "enum" | "file";
   enumValues?: string;
   default: unknown;
   required: boolean;

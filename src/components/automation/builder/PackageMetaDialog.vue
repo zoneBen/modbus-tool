@@ -13,6 +13,7 @@ import {
 } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
+import VariablePicker from "@/components/automation/builder/VariablePicker.vue";
 import { clonePlain } from "@/lib/plain-clone";
 import type { CommandParam, PackageInfo, TaskCommand } from "@/types/automation";
 
@@ -22,6 +23,7 @@ const props = defineProps<{
   commands: TaskCommand[];
   infoText: string;
   version: string;
+  delims?: string;
 }>();
 const emit = defineEmits<{
   (
@@ -74,6 +76,7 @@ const paramTypes = [
   { value: "number", key: "automation.builder.paramTypeNumber" },
   { value: "boolean", key: "automation.builder.paramTypeBoolean" },
   { value: "enum", key: "automation.builder.paramTypeEnum" },
+  { value: "file", key: "automation.builder.paramTypeFile" },
 ];
 
 function defaultText(param: CommandParam): string {
@@ -320,8 +323,12 @@ function apply(): void {
                         <input
                           :value="defaultText(param)"
                           :class="inputClass"
+                          :placeholder="
+                            param.type === 'file' ? t('automation.builder.paramFileDefault') : ''
+                          "
                           @input="setDefault(param, ($event.target as HTMLInputElement).value)"
                         />
+                        <VariablePicker :delims="delims" />
                         <button
                           type="button"
                           class="flex size-7 shrink-0 items-center justify-center rounded text-muted-foreground hover:bg-error/10 hover:text-error"

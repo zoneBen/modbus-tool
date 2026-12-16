@@ -16,6 +16,7 @@ import { toast } from "vue-sonner";
 import ActionPalette from "@/components/automation/builder/ActionPalette.vue";
 import PackageMetaDialog from "@/components/automation/builder/PackageMetaDialog.vue";
 import StepInspector from "@/components/automation/builder/StepInspector.vue";
+import VariablePicker from "@/components/automation/builder/VariablePicker.vue";
 import StepList from "@/components/automation/builder/StepList.vue";
 import TaskCard from "@/components/automation/builder/TaskCard.vue";
 import { Button } from "@/components/ui/button";
@@ -738,6 +739,7 @@ const inputClass =
             :total="currentDocComputed.tasks.length"
             :selected="selectedTaskUid === task.uid"
             :selected-step-uid="selectedStepUid"
+            :delims="currentDocComputed.delims"
             @update-task="(patch) => updateTask(task.uid, patch)"
             @delete-task="deleteTask(task.uid)"
             @move-task="(direction) => moveTask(task.uid, direction)"
@@ -813,9 +815,12 @@ const inputClass =
                   </button>
                 </div>
                 <div class="mt-2 space-y-1">
-                  <label class="text-[10px] text-muted-foreground">{{
-                    t("automation.builder.handlerRun")
-                  }}</label>
+                  <div class="flex items-center justify-between gap-2">
+                    <label class="text-[10px] text-muted-foreground">{{
+                      t("automation.builder.handlerRun")
+                    }}</label>
+                    <VariablePicker :delims="currentDocComputed.delims" />
+                  </div>
                   <input
                     :value="handler.run"
                     :class="inputClass"
@@ -930,7 +935,11 @@ const inputClass =
         </div>
       </main>
 
-      <StepInspector :step="selectedStep" @update="updateStep" />
+      <StepInspector
+        :step="selectedStep"
+        :delims="currentDocComputed.delims"
+        @update="updateStep"
+      />
 
       <aside
         v-if="showYaml"
@@ -954,6 +963,7 @@ const inputClass =
       :commands="draft.commands"
       :info-text="draft.infoText"
       :version="draft.version"
+      :delims="currentDocComputed.delims"
       @apply="applyMeta"
     />
   </div>
