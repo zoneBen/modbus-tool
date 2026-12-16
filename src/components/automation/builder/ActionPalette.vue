@@ -5,6 +5,7 @@ import {
   CheckCircle2,
   FilePenLine,
   FileText,
+  GitBranch,
   ListChecks,
   OctagonX,
   Play,
@@ -20,11 +21,13 @@ import type { StepActionKind } from "@/types/automation";
 
 const emit = defineEmits<{
   (event: "add", action: StepActionKind): void;
+  (event: "add-condition"): void;
 }>();
 
 const { t } = useI18n();
 
 const icons: Record<StepActionKind, Component> = {
+  if: GitBranch,
   run: Play,
   upload: ArrowUpFromLine,
   download: ArrowDownToLine,
@@ -51,6 +54,13 @@ function onDragStart(event: DragEvent, action: StepActionKind): void {
   event.dataTransfer.effectAllowed = "copy";
   event.dataTransfer.setData("text/plain", t(`automation.builder.actions.${action}`));
 }
+
+function onConditionDragStart(event: DragEvent): void {
+  if (!event.dataTransfer) return;
+  event.dataTransfer.setData(DRAG_MIME, JSON.stringify({ kind: "condition" }));
+  event.dataTransfer.effectAllowed = "copy";
+  event.dataTransfer.setData("text/plain", t("automation.builder.taskActions.condition"));
+}
 </script>
 
 <template>
@@ -61,9 +71,40 @@ function onDragStart(event: DragEvent, action: StepActionKind): void {
       class="flex h-[44px] shrink-0 items-center justify-between border-b border-hairline px-3"
     >
       <span class="text-[11px] font-semibold">{{ t("automation.builder.palette") }}</span>
-      <span class="numeric text-[10px] text-muted-foreground">{{ ACTION_META.length }}</span>
+      <span class="numeric text-[10px] text-muted-foreground">{{ ACTION_META.length + 1 }}</span>
     </header>
     <div class="scrollbar-thin min-h-0 flex-1 space-y-1.5 overflow-y-auto p-2.5">
+      <p class="px-1 text-[9.5px] font-medium text-muted-foreground">
+        {{ t("automation.builder.taskLevel") }}
+      </p>
+      <div
+        role="button"
+        tabindex="0"
+        draggable="true"
+        class="group flex w-full cursor-grab items-start gap-2 rounded-lg border border-signal/25 bg-signal/5 px-2 py-2 text-left transition-colors hover:border-signal/45 hover:bg-signal/10 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-signal/40 active:cursor-grabbing"
+        :title="t('automation.builder.taskActions.conditionHint')"
+        @dragstart="onConditionDragStart"
+        @click="emit('add-condition')"
+        @keydown.enter.prevent="emit('add-condition')"
+        @keydown.space.prevent="emit('add-condition')"
+      >
+        <span
+          class="mt-0.5 flex size-6 shrink-0 items-center justify-center rounded-md border border-signal/25 bg-signal/10 text-signal"
+        >
+          <GitBranch class="size-3.5" />
+        </span>
+        <span class="min-w-0">
+          <span class="block truncate text-[11.5px] font-medium">
+            {{ t("automation.builder.taskActions.condition") }}
+          </span>
+          <span class="mt-0.5 line-clamp-2 block text-[9.5px] leading-snug text-muted-foreground">
+            {{ t("automation.builder.taskActions.conditionHint") }}
+          </span>
+        </span>
+      </div>
+      <p class="px-1 pt-1.5 text-[9.5px] font-medium text-muted-foreground">
+        {{ t("automation.builder.taskActions.stepActions") }}
+      </p>
       <div
         v-for="meta in ACTION_META"
         :key="meta.kind"

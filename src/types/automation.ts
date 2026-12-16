@@ -274,6 +274,7 @@ export interface AnnouncementItem {
 // Visual builder drafts
 
 export type StepActionKind =
+  | "if"
   | "run"
   | "upload"
   | "download"
@@ -296,6 +297,9 @@ export interface StepDraft {
   uid: string;
   name: string;
   action: StepActionKind;
+  ifExpr: string;
+  thenSteps: StepDraft[];
+  elseSteps: StepDraft[];
   run: string;
   uploadSrc: string;
   uploadDst: string;

@@ -332,6 +332,8 @@ export const ZH_AUTOMATION = {
       inspectorTask: "当前任务",
       modifiers: "高级修饰符",
       fields: {
+        ifExpr: "条件表达式（if）",
+        ifHint: "满足条件时执行 then 步骤，否则执行 else 步骤；分支内可继续拖入动作或嵌套 if。",
         runCommand: "执行命令（支持 ${'{'}.var{'}'} 模板）",
         src: "源文件路径",
         dst: "目标路径",
@@ -411,7 +413,13 @@ export const ZH_AUTOMATION = {
         present: "present（确保存在）",
         absent: "absent（删除匹配行）",
       },
+      taskActions: {
+        stepActions: "步骤动作",
+        condition: "任务级 if / else",
+        conditionHint: "按表达式选择整个任务的 then / else 分支；步骤内嵌套请用步骤级 if",
+      },
       actions: {
+        if: "步骤级 if / else",
         run: "执行命令",
         upload: "上传文件",
         download: "下载文件",
@@ -425,6 +433,7 @@ export const ZH_AUTOMATION = {
         join: "合并后台作业",
       },
       actionHints: {
+        if: "在步骤内按条件执行嵌套的 then / else 分支，可继续嵌套 if",
         run: "在远端执行 shell 命令",
         upload: "通过 SFTP 上传文件或目录",
         download: "通过 SFTP 下载文件或目录",
@@ -788,6 +797,9 @@ export const EN_AUTOMATION = {
       inspectorTask: "Selected task",
       modifiers: "Advanced modifiers",
       fields: {
+        ifExpr: "Condition expression (if)",
+        ifHint:
+          "Runs then steps when true, otherwise else steps; branches accept any actions or nested if steps.",
         runCommand: "Command (supports ${'{'}.var{'}'} templates)",
         src: "Source path",
         dst: "Destination path",
@@ -867,7 +879,14 @@ export const EN_AUTOMATION = {
         present: "present (ensure line)",
         absent: "absent (remove matching lines)",
       },
+      taskActions: {
+        stepActions: "Step actions",
+        condition: "If / else condition",
+        conditionHint:
+          "Choose then / else branches by expression (task-level; not nestable inside steps)",
+      },
       actions: {
+        if: "Step if / else",
         run: "Run command",
         upload: "Upload file",
         download: "Download file",
@@ -881,6 +900,7 @@ export const EN_AUTOMATION = {
         join: "Join async jobs",
       },
       actionHints: {
+        if: "Run nested then / else steps conditionally inside a step list; nested if is supported",
         run: "Execute a shell command on the remote host",
         upload: "Upload a file or directory over SFTP",
         download: "Download a file or directory over SFTP",

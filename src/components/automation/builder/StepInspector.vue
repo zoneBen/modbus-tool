@@ -657,6 +657,24 @@ const lineStateOptions = computed(() => [
         </div>
       </template>
 
+      <template v-else-if="step.action === 'if'">
+        <div class="space-y-1">
+          <label class="text-[10px] text-muted-foreground">
+            {{ t("automation.builder.fields.ifExpr") }}
+          </label>
+          <textarea
+            :value="step.ifExpr"
+            rows="3"
+            :class="areaClass"
+            placeholder="env == 'dev'"
+            @input="set('ifExpr', textValue($event))"
+          />
+          <p class="text-[10px] leading-relaxed text-muted-foreground">
+            {{ t("automation.builder.fields.ifHint") }}
+          </p>
+        </div>
+      </template>
+
       <p
         v-else
         class="rounded-lg border border-hairline bg-well px-2.5 py-2 text-[10.5px] text-muted-foreground"
@@ -664,7 +682,11 @@ const lineStateOptions = computed(() => [
         {{ actionLabel }}
       </p>
 
-      <details class="rounded-lg border border-hairline bg-well/60 px-2.5 py-2" open>
+      <details
+        v-if="step.action !== 'if'"
+        class="rounded-lg border border-hairline bg-well/60 px-2.5 py-2"
+        open
+      >
         <summary class="cursor-pointer text-[10.5px] font-medium text-muted-foreground">
           {{ t("automation.builder.modifiers") }}
         </summary>

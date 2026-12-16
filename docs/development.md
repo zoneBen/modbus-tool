@@ -74,3 +74,20 @@ docs/architecture.md   协议矩阵、Actor 与事件流、任务自动化架构
 - [设计文档](../设计文档.txt)
 
 任务自动化相关测试：`cargo test -p ssh-automation`（模板/表达式/校验/内存假主机执行语义）；设置 `SSH_AUTOMATION_TEST_HOST`、`SSH_AUTOMATION_TEST_USER`、`SSH_AUTOMATION_TEST_PASSWORD` 后运行 `cargo test -p ssh-automation --test real_ssh` 可执行真实主机冒烟测试（未设置时自动跳过，不要将凭据写入仓库）。
+
+## 自动化 YAML 步骤级 if/else 扩展
+
+除 sshtool 的任务级 `condition` + `then`/`else` 外，本项目的 Rust 引擎额外支持步骤级条件步骤：在 `steps`（以及嵌套分支、handler、`on_failure`）中可使用
+
+```yaml
+- if: env == 'prod'
+  then:
+    - run: echo prod
+    - if: dry_run == false
+      then:
+        - run: echo online
+  else:
+    - run: echo dev
+```
+
+`if` 步骤本身不接受修饰符，`then`/`else` 至少提供其一，分支内可继续嵌套 `if` 或任何普通步骤；可视化制作器动作面板中的「步骤级 if / else」支持拖入、嵌套、属性编辑与 YAML 往返。任务级条件卡片仍按 sshtool 原生语义保留。

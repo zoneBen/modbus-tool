@@ -538,6 +538,122 @@ tasks:
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn nested_if_steps_execute_recursively() {
+    let state = Arc::new(Mutex::new(FakeState::default()));
+    state.lock().unwrap().handler = Some(echo_handler());
+    let summary = run_with_provider(
+        r#"
+vars:
+  mode: prod
+tasks:
+  - name: nested-if
+    steps:
+      - if: "mode == 'prod'"
+        then:
+          - run: "echo prod-${.mode}"
+          - if: "mode == 'staging'"
+            then:
+              - run: "echo wrong-branch"
+            else:
+              - run: "echo inner-else"
+        else:
+          - run: "echo not-prod"
+"#,
+        Some(state.clone()),
+        base_options(false),
+    )
+    .await;
+    assert_eq!(summary.summary.ok, 1, "summary: {summary:?}");
+    let commands = state.lock().unwrap().commands.clone();
+    assert!(commands.iter().any(|command| command == "echo prod-prod"));
+    assert!(commands.iter().any(|command| command == "echo inner-else"));
+    assert!(!commands.iter().any(|command| command == "echo not-prod"));
+    assert!(
+        !commands
+            .iter()
+            .any(|command| command == "echo wrong-branch")
+    );
+    let task = &summary.hosts[0].tasks[0];
+    assert_eq!(task.ok, 2, "only concrete nested steps count: {task:?}");
+    assert_eq!(task.changed, 2);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn nested_if_failure_propagates_to_task() {
+    let state = Arc::new(Mutex::new(FakeState::default()));
+    state.lock().unwrap().handler = Some(Arc::new(|command| {
+        if command == "boom" {
+            exit(3, "", "nested bad")
+        } else {
+            ok("")
+        }
+    }));
+    let summary = run_with_provider(
+        r#"
+tasks:
+  - name: nested-fail
+    steps:
+      - if: 'true'
+        then:
+          - run: boom
+    on_failure:
+      - run: "echo cleanup-nested"
+"#,
+        Some(state.clone()),
+        base_options(false),
+    )
+    .await;
+    assert_eq!(summary.summary.failed, 1);
+    let commands = state.lock().unwrap().commands.clone();
+    assert!(
+        commands
+            .iter()
+            .any(|command| command == "echo cleanup-nested")
+    );
+    assert!(summary.hosts[0].error.as_deref().is_some());
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn handler_supports_nested_if_steps() {
+    let state = Arc::new(Mutex::new(FakeState::default()));
+    state.lock().unwrap().handler = Some(echo_handler());
+    let summary = run_with_provider(
+        r#"
+vars:
+  flag: "yes"
+handlers:
+  - name: restart
+    steps:
+      - if: "flag == 'yes'"
+        then:
+          - run: "echo handler-then"
+        else:
+          - run: "echo handler-else"
+tasks:
+  - name: trigger
+    steps:
+      - run: "echo changed"
+        notify: [restart]
+"#,
+        Some(state.clone()),
+        base_options(false),
+    )
+    .await;
+    assert_eq!(summary.summary.ok, 1, "summary: {summary:?}");
+    let commands = state.lock().unwrap().commands.clone();
+    assert!(
+        commands
+            .iter()
+            .any(|command| command == "echo handler-then")
+    );
+    assert!(
+        !commands
+            .iter()
+            .any(|command| command == "echo handler-else")
+    );
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn dry_run_is_offline_and_uses_type_preserving_overrides() {
     let mut options = base_options(true);
     options

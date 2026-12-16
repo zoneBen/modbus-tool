@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { ArrowDown, ArrowUp, Copy, GripVertical, Trash2 } from "@lucide/vue";
-import { computed, ref } from "vue";
+import { computed, defineAsyncComponent, ref } from "vue";
 import { useI18n } from "vue-i18n";
 import type { StepDraft } from "@/types/automation";
 
@@ -9,12 +9,22 @@ const props = defineProps<{
   selected: boolean;
   index: number;
   total: number;
+  selectedStepUid?: string | null;
 }>();
 const emit = defineEmits<{
   (event: "select"): void;
   (event: "action", action: "up" | "down" | "duplicate" | "delete"): void;
   (event: "drop-before", payload: unknown): void;
+  (event: "select-step", uid: string): void;
+  (event: "focus-list", listId: string): void;
+  (event: "drop", payload: { listId: string; index: number; data: unknown }): void;
+  (
+    event: "step-action",
+    payload: { listId: string; uid: string; action: "up" | "down" | "duplicate" | "delete" },
+  ): void;
 }>();
+
+const StepList = defineAsyncComponent(() => import("./StepList.vue"));
 
 const { t } = useI18n();
 const dragOver = ref(false);
@@ -45,6 +55,7 @@ const summary = computed(() => {
   if (props.step.action === "lineinfile") return props.step.linePath;
   if (props.step.action === "set_fact") return `${props.step.factRows.length} var(s)`;
   if (props.step.action === "assert") return props.step.assertThat;
+  if (props.step.action === "if") return props.step.ifExpr;
   return "";
 });
 
@@ -172,6 +183,35 @@ function onDrop(event: DragEvent): void {
           <Trash2 class="size-3" />
         </button>
       </span>
+    </div>
+    <div
+      v-if="step.action === 'if'"
+      class="mt-0.5 space-y-1.5 border-t border-hairline/70 px-2 pb-2 pt-2"
+      @click.stop
+      @dragover.stop
+    >
+      <StepList
+        :list-id="`if:${step.uid}:then`"
+        :steps="step.thenSteps"
+        :selected-step-uid="selectedStepUid"
+        :label="t('automation.builder.thenSteps')"
+        compact
+        @select-step="(uid) => emit('select-step', uid)"
+        @focus-list="(listId) => emit('focus-list', listId)"
+        @drop="(payload) => emit('drop', payload)"
+        @step-action="(payload) => emit('step-action', payload)"
+      />
+      <StepList
+        :list-id="`if:${step.uid}:else`"
+        :steps="step.elseSteps"
+        :selected-step-uid="selectedStepUid"
+        :label="t('automation.builder.elseSteps')"
+        compact
+        @select-step="(uid) => emit('select-step', uid)"
+        @focus-list="(listId) => emit('focus-list', listId)"
+        @drop="(payload) => emit('drop', payload)"
+        @step-action="(payload) => emit('step-action', payload)"
+      />
     </div>
   </div>
 </template>

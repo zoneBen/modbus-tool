@@ -1,6 +1,6 @@
 [package]
 name = "modbus-tool"
-version = "0.13.2"
+version = "0.13.3"
 description = "Lightweight Modbus master, slave simulator and packet monitor"
 authors = ["zoneBen"]
 edition = "2024"

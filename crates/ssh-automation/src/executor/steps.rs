@@ -1200,6 +1200,56 @@ impl Engine<'_> {
         }
     }
 
+    /// Execute a step inside a handler (no task counters), including nested
+    /// step-level `if`/`else` blocks.
+    pub(crate) async fn execute_inline_step(
+        &mut self,
+        step: &Step,
+        become_on: bool,
+    ) -> ActionOutcome {
+        if !step.r#if.is_empty() {
+            let condition = step.r#if.clone();
+            let matched = match self.eval_bool(&condition).await {
+                Ok(value) => value,
+                Err(error) => {
+                    return ActionOutcome::failure(format!(
+                        "if 条件 '{condition}' 求值失败: {error}"
+                    ));
+                }
+            };
+            let branch = if matched { &step.then } else { &step.r#else };
+            self.logger.info(format!(
+                "if '{condition}' -> {}",
+                if matched { "then" } else { "else" }
+            ));
+            let mut last = ActionOutcome {
+                executed: true,
+                ..ActionOutcome::default()
+            };
+            for nested in branch {
+                let label = crate::executor::engine::step_label(nested);
+                self.logger.info(format!("  ▶ Step: {label}"));
+                let nested_become = nested.r#become || become_on;
+                let outcome = Box::pin(self.execute_inline_step(nested, nested_become)).await;
+                if let Some(failure) = &outcome.failure {
+                    return ActionOutcome {
+                        failure: Some(failure.clone()),
+                        ..outcome
+                    };
+                }
+                if !nested.register.is_empty() {
+                    self.vars.insert(
+                        nested.register.clone(),
+                        Value::String(outcome.stdout.trim().to_owned()),
+                    );
+                }
+                last = outcome;
+            }
+            return last;
+        }
+        self.execute_action(step, become_on).await
+    }
+
     pub(crate) async fn flush_handlers(&mut self, become_on: bool) -> Result<usize> {
         let pending = self.handler_state.pending_list();
         if pending.is_empty() {
@@ -1229,7 +1279,8 @@ impl Engine<'_> {
                     self.logger
                         .info(format!("  ▶ Handler step {}: {label}", step_index + 1));
                     let step_become = handler_step.r#become || become_on;
-                    let outcome = Box::pin(self.execute_action(handler_step, step_become)).await;
+                    let outcome =
+                        Box::pin(self.execute_inline_step(handler_step, step_become)).await;
                     if let Some(failure) = outcome.failure {
                         return Err(EngineError::new(format!(
                             "handler '{name}' steps[{}] 失败: {}（已执行: {executed:?}）",

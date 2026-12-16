@@ -84,10 +84,13 @@ export const ACTION_META: ActionMeta[] = [
 ];
 
 export function defaultStep(action: StepActionKind): StepDraft {
-  return {
+  const step: StepDraft = {
     uid: createUid("step"),
     name: "",
     action,
+    ifExpr: action === "if" ? "env == 'dev'" : "",
+    thenSteps: [],
+    elseSteps: [],
     run: action === "run" ? "echo hello" : "",
     uploadSrc: "./file",
     uploadDst: "/tmp/file",
@@ -152,6 +155,10 @@ export function defaultStep(action: StepActionKind): StepDraft {
     notify: "",
     flushHandlers: false,
   };
+  if (action === "if") {
+    step.thenSteps = [defaultStep("run")];
+  }
+  return step;
 }
 
 export function defaultTask(mode: TaskDraft["mode"] = "steps"): TaskDraft {

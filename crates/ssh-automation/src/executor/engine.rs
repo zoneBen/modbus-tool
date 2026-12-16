@@ -864,6 +864,59 @@ impl<'a> Engine<'a> {
     }
 
     #[allow(clippy::too_many_arguments)]
+    async fn run_if_step(
+        &mut self,
+        step: &Step,
+        step_index: usize,
+        parent_label: &str,
+        task_become: bool,
+        step_ok: &mut usize,
+        step_changed: &mut usize,
+        step_skip: &mut usize,
+        step_fail: &mut usize,
+        step_ignore: &mut usize,
+        any_changed_when: &mut bool,
+        skip_reasons: &mut Vec<String>,
+        task_any_changed: &mut bool,
+        step_results: &mut Vec<crate::report::StepReport>,
+    ) -> Result<()> {
+        let condition = step.r#if.clone();
+        let matched = self.eval_bool(&condition).await.map_err(|error| {
+            EngineError::new(format!("if 条件 '{condition}' 求值失败: {error}"))
+        })?;
+        let branch = if matched { &step.then } else { &step.r#else };
+        self.logger.info(format!(
+            "if '{condition}' -> {}",
+            if matched { "then" } else { "else" }
+        ));
+        for nested in branch {
+            self.check_cancelled()?;
+            let nested_label = format!(
+                "{parent_label} → {}",
+                crate::executor::engine::step_label(nested)
+            );
+            self.logger.info(format!("▶ Step: {nested_label}"));
+            Box::pin(self.run_step_with_modifiers(
+                nested,
+                step_index,
+                &nested_label,
+                task_become,
+                step_ok,
+                step_changed,
+                step_skip,
+                step_fail,
+                step_ignore,
+                any_changed_when,
+                skip_reasons,
+                task_any_changed,
+                step_results,
+            ))
+            .await?;
+        }
+        Ok(())
+    }
+
+    #[allow(clippy::too_many_arguments)]
     async fn run_step_with_modifiers(
         &mut self,
         step: &Step,
@@ -880,6 +933,24 @@ impl<'a> Engine<'a> {
         task_any_changed: &mut bool,
         step_results: &mut Vec<crate::report::StepReport>,
     ) -> Result<()> {
+        if !step.r#if.is_empty() {
+            return Box::pin(self.run_if_step(
+                step,
+                step_index,
+                step_label,
+                task_become,
+                step_ok,
+                step_changed,
+                step_skip,
+                step_fail,
+                step_ignore,
+                any_changed_when,
+                skip_reasons,
+                task_any_changed,
+                step_results,
+            ))
+            .await;
+        }
         let step_become = step.r#become || task_become;
         let mut items: Vec<Value> = Vec::new();
         let mut loop_var = String::new();
@@ -1509,7 +1580,9 @@ pub(crate) fn step_label(step: &Step) -> String {
     if !step.name.is_empty() {
         return step.name.clone();
     }
-    let label = if !step.run.is_empty() {
+    let label = if !step.r#if.is_empty() {
+        format!("if: {}", step.r#if)
+    } else if !step.run.is_empty() {
         let first = step.run.lines().next().unwrap_or_default().trim();
         format!("run: {first}")
     } else if let Some(upload) = &step.upload {

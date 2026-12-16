@@ -62,6 +62,9 @@ const TASK_KNOWN_KEYS: &[&str] = &[
 const HANDLER_KNOWN_KEYS: &[&str] = &["name", "run", "raw", "steps"];
 const STEP_KNOWN_KEYS: &[&str] = &[
     "name",
+    "if",
+    "then",
+    "else",
     "run",
     "register",
     "cwd",
@@ -502,80 +505,95 @@ fn validate_step_keys(task_node: &Yaml, section: &str, task_name: &str) -> Resul
     let Some(seq) = step_sequence_node(task_node, section) else {
         return Ok(());
     };
+    validate_step_sequence_keys(seq, section, task_name)
+}
+
+fn validate_step_sequence_keys(seq: &[Yaml], section: &str, task_name: &str) -> Result<()> {
     for (index, step_node) in seq.iter().enumerate() {
-        let Some(mapping) = step_node.as_mapping() else {
+        validate_step_node_keys(step_node, section, index, task_name)?;
+    }
+    Ok(())
+}
+
+fn validate_step_node_keys(
+    step_node: &Yaml,
+    section: &str,
+    index: usize,
+    task_name: &str,
+) -> Result<()> {
+    let Some(mapping) = step_node.as_mapping() else {
+        return Ok(());
+    };
+    for (key, value) in mapping {
+        let Some(key_str) = yaml_key(key) else {
             continue;
         };
-        for (key, value) in mapping {
-            let Some(key_str) = yaml_key(key) else {
-                continue;
-            };
-            if !STEP_KNOWN_KEYS.contains(&key_str) {
+        if !STEP_KNOWN_KEYS.contains(&key_str) {
+            return Err(EngineError::new(format!(
+                "task '{}' {}[{}]: unknown field '{}' (typo? valid fields: {})",
+                task_name,
+                section,
+                index,
+                key_str,
+                sorted_keys(STEP_KNOWN_KEYS.iter().map(|s| s.to_string()))
+            )));
+        }
+        match key_str {
+            "upload" | "download" => validate_nested_keys(
+                value,
+                FILE_TRANSFER_KNOWN_KEYS,
+                key_str,
+                task_name,
+                section,
+                index,
+            )?,
+            "wait_for" => validate_nested_keys(
+                value,
+                WAIT_FOR_KNOWN_KEYS,
+                key_str,
+                task_name,
+                section,
+                index,
+            )?,
+            "kill_process" => validate_nested_keys(
+                value,
+                KILL_PROCESS_KNOWN_KEYS,
+                key_str,
+                task_name,
+                section,
+                index,
+            )?,
+            "template" => validate_nested_keys(
+                value,
+                TEMPLATE_KNOWN_KEYS,
+                key_str,
+                task_name,
+                section,
+                index,
+            )?,
+            "lineinfile" => validate_nested_keys(
+                value,
+                LINE_IN_FILE_KNOWN_KEYS,
+                key_str,
+                task_name,
+                section,
+                index,
+            )?,
+            "assert" => {
+                validate_nested_keys(value, ASSERT_KNOWN_KEYS, key_str, task_name, section, index)?
+            }
+            "then" | "else" => {
+                if let Some(nested_seq) = value.as_sequence() {
+                    let nested_section = format!("{section}[{index}].{key_str}");
+                    validate_step_sequence_keys(nested_seq, &nested_section, task_name)?;
+                }
+            }
+            "set_fact" if !value.is_mapping() => {
                 return Err(EngineError::new(format!(
-                    "task '{}' {}[{}]: unknown field '{}' (typo? valid fields: {})",
-                    task_name,
-                    section,
-                    index,
-                    key_str,
-                    sorted_keys(STEP_KNOWN_KEYS.iter().map(|s| s.to_string()))
+                    "task '{task_name}' {section}[{index}]: 'set_fact' 必须是键值映射（形如 set_fact:\n  key: value）；写成列表或标量都无法确定变量名"
                 )));
             }
-            match key_str {
-                "upload" | "download" => validate_nested_keys(
-                    value,
-                    FILE_TRANSFER_KNOWN_KEYS,
-                    key_str,
-                    task_name,
-                    section,
-                    index,
-                )?,
-                "wait_for" => validate_nested_keys(
-                    value,
-                    WAIT_FOR_KNOWN_KEYS,
-                    key_str,
-                    task_name,
-                    section,
-                    index,
-                )?,
-                "kill_process" => validate_nested_keys(
-                    value,
-                    KILL_PROCESS_KNOWN_KEYS,
-                    key_str,
-                    task_name,
-                    section,
-                    index,
-                )?,
-                "template" => validate_nested_keys(
-                    value,
-                    TEMPLATE_KNOWN_KEYS,
-                    key_str,
-                    task_name,
-                    section,
-                    index,
-                )?,
-                "lineinfile" => validate_nested_keys(
-                    value,
-                    LINE_IN_FILE_KNOWN_KEYS,
-                    key_str,
-                    task_name,
-                    section,
-                    index,
-                )?,
-                "assert" => validate_nested_keys(
-                    value,
-                    ASSERT_KNOWN_KEYS,
-                    key_str,
-                    task_name,
-                    section,
-                    index,
-                )?,
-                "set_fact" if !value.is_mapping() => {
-                    return Err(EngineError::new(format!(
-                        "task '{task_name}' {section}[{index}]: 'set_fact' 必须是键值映射（形如 set_fact:\\n  key: value）；写成列表或标量都无法确定变量名"
-                    )));
-                }
-                _ => {}
-            }
+            _ => {}
         }
     }
     Ok(())
@@ -612,6 +630,20 @@ fn validate_nested_keys(
 }
 
 fn validate_step(step: &Step, task_name: &str, section: &str, index: usize) -> Result<()> {
+    let has_if = !step.r#if.is_empty();
+    let has_then = !step.then.is_empty();
+    let has_else = !step.r#else.is_empty();
+    if !has_if && (has_then || has_else) {
+        return Err(EngineError::new(format!(
+            "task '{task_name}' {section}[{index}]: 'then'/'else' requires 'if'"
+        )));
+    }
+    if has_if && !has_then && !has_else {
+        return Err(EngineError::new(format!(
+            "task '{task_name}' {section}[{index}]: 'if' requires 'then' or 'else' steps"
+        )));
+    }
+
     let has_run = !step.run.is_empty();
     let has_upload = step.upload.is_some();
     let has_download = step.download.is_some();
@@ -625,6 +657,9 @@ fn validate_step(step: &Step, task_name: &str, section: &str, index: usize) -> R
     let has_join = step.join;
 
     let mut actions: Vec<&str> = Vec::new();
+    if has_if {
+        actions.push("if");
+    }
     if has_run {
         actions.push("run");
     }
@@ -661,7 +696,7 @@ fn validate_step(step: &Step, task_name: &str, section: &str, index: usize) -> R
 
     if actions.is_empty() {
         return Err(EngineError::new(format!(
-            "task '{task_name}' {section}[{index}]: step has no action (need 'run', 'upload', 'download', 'wait_for', 'kill_process', 'template', 'lineinfile', 'set_fact', 'assert', 'flush_handlers', or 'join')"
+            "task '{task_name}' {section}[{index}]: step has no action (need 'if', 'run', 'upload', 'download', 'wait_for', 'kill_process', 'template', 'lineinfile', 'set_fact', 'assert', 'flush_handlers', or 'join')"
         )));
     }
     if actions.len() > 1 {
@@ -669,6 +704,75 @@ fn validate_step(step: &Step, task_name: &str, section: &str, index: usize) -> R
             "task '{task_name}' {section}[{index}]: step can only have one action (have: {})",
             actions.join(", ")
         )));
+    }
+
+    if has_if {
+        let mut unsupported: Option<&str> = None;
+        if !step.register.is_empty() {
+            unsupported = Some("register");
+        } else if !step.cwd.is_empty() {
+            unsupported = Some("cwd");
+        } else if step.r#become {
+            unsupported = Some("become");
+        } else if step.background {
+            unsupported = Some("background");
+        } else if !step.job.is_empty() {
+            unsupported = Some("job");
+        } else if step.r#async {
+            unsupported = Some("async");
+        } else if step.raw {
+            unsupported = Some("raw");
+        } else if !step.creates.is_empty() {
+            unsupported = Some("creates");
+        } else if !step.removes.is_empty() {
+            unsupported = Some("removes");
+        } else if step.ignore_errors {
+            unsupported = Some("ignore_errors");
+        } else if step.retries != 0 {
+            unsupported = Some("retries");
+        } else if step.retry_delay != 0 {
+            unsupported = Some("retry_delay");
+        } else if step.timeout != 0 {
+            unsupported = Some("timeout");
+        } else if !step.until.is_empty() {
+            unsupported = Some("until");
+        } else if !step.changed_when.is_empty() {
+            unsupported = Some("changed_when");
+        } else if !step.failed_when.is_empty() {
+            unsupported = Some("failed_when");
+        } else if step.r#loop.is_some() {
+            unsupported = Some("loop");
+        } else if !step.loop_var.is_empty() {
+            unsupported = Some("loop_var");
+        } else if !step.notify.is_empty() {
+            unsupported = Some("notify");
+        }
+        if let Some(field) = unsupported {
+            return Err(EngineError::new(format!(
+                "task '{task_name}' {section}[{index}]: if 步骤不支持修饰符 '{field}'（分支内步骤可单独设置）"
+            )));
+        }
+        if let Err(error) = expr::validate_syntax(&step.r#if) {
+            return Err(EngineError::new(format!(
+                "task '{task_name}' {section}[{index}]: if 表达式语法错误: {error}"
+            )));
+        }
+        for (nested_index, nested) in step.then.iter().enumerate() {
+            validate_step(
+                nested,
+                task_name,
+                &format!("{section}[{index}].then"),
+                nested_index,
+            )?;
+        }
+        for (nested_index, nested) in step.r#else.iter().enumerate() {
+            validate_step(
+                nested,
+                task_name,
+                &format!("{section}[{index}].else"),
+                nested_index,
+            )?;
+        }
     }
 
     if let Some(spec) = &step.lineinfile {
@@ -1279,6 +1383,44 @@ mod tests {
         )
         .unwrap_err();
         assert!(error.0.contains("只能四选一"));
+    }
+
+    #[test]
+    fn validates_nested_step_if_else() {
+        let task = load(
+            "tasks:\n  - name: nested\n    steps:\n      - if: \"env == 'dev'\"\n        then:\n          - run: echo then\n          - if: 'true'\n            then:\n              - run: echo deep\n        else:\n          - run: echo else\n",
+        )
+        .unwrap();
+        assert_eq!(task.tasks[0].steps[0].r#if, "env == 'dev'");
+
+        let error =
+            load("tasks:\n  - name: t\n    steps:\n      - then:\n          - run: echo hi\n")
+                .unwrap_err();
+        assert!(error.0.contains("'then'/'else' requires 'if'"));
+
+        let error = load(
+            "tasks:\n  - name: t\n    steps:\n      - if: 'env == \"dev\"'\n        run: echo both\n        then:\n          - run: echo hi\n",
+        )
+        .unwrap_err();
+        assert!(error.0.contains("only have one action"));
+
+        let error = load(
+            "tasks:\n  - name: t\n    steps:\n      - if: 'true'\n        then:\n          - run: echo hi\n            bogus: 1\n",
+        )
+        .unwrap_err();
+        assert!(error.0.contains("steps[0].then[0]: unknown field 'bogus'"));
+
+        let error = load(
+            "tasks:\n  - name: t\n    steps:\n      - if: 'true'\n        register: out\n        then:\n          - run: echo hi\n",
+        )
+        .unwrap_err();
+        assert!(error.0.contains("if 步骤不支持修饰符 'register'"));
+
+        let error = load(
+            "tasks:\n  - name: t\n    steps:\n      - if: 'env =='\n        then:\n          - run: echo hi\n",
+        )
+        .unwrap_err();
+        assert!(error.0.contains("if 表达式语法错误"));
     }
 
     #[test]
