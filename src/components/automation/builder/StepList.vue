@@ -76,9 +76,14 @@ function onDropAt(index: number, data: unknown): void {
         :selected="selectedStepUid === step.uid"
         :index="index"
         :total="steps.length"
+        :selected-step-uid="selectedStepUid"
         @select="emit('select-step', step.uid)"
         @action="(action) => emit('step-action', { listId, uid: step.uid, action })"
         @drop-before="(data) => onDropAt(index, data)"
+        @select-step="(uid) => emit('select-step', uid)"
+        @focus-list="(id) => emit('focus-list', id)"
+        @drop="(payload) => emit('drop', payload)"
+        @step-action="(payload) => emit('step-action', payload)"
       />
     </div>
     <div

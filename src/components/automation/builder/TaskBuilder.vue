@@ -16,6 +16,7 @@ import { toast } from "vue-sonner";
 import ActionPalette from "@/components/automation/builder/ActionPalette.vue";
 import PackageMetaDialog from "@/components/automation/builder/PackageMetaDialog.vue";
 import StepInspector from "@/components/automation/builder/StepInspector.vue";
+import VariablePicker from "@/components/automation/builder/VariablePicker.vue";
 import StepList from "@/components/automation/builder/StepList.vue";
 import TaskCard from "@/components/automation/builder/TaskCard.vue";
 import { Button } from "@/components/ui/button";
@@ -117,6 +118,32 @@ interface StepLocation {
   taskUid: string | null;
 }
 
+function findStepRefInList(list: StepDraft[], uid: string): StepDraft | null {
+  for (const step of list) {
+    if (step.uid === uid) return step;
+    if (step.action === "if") {
+      const nested =
+        findStepRefInList(step.thenSteps, uid) ?? findStepRefInList(step.elseSteps, uid);
+      if (nested) return nested;
+    }
+  }
+  return null;
+}
+
+function findStepRef(doc: TaskDocumentDraft, uid: string): StepDraft | null {
+  for (const task of doc.tasks) {
+    for (const list of [task.steps, task.thenSteps, task.elseSteps, task.onFailure]) {
+      const found = findStepRefInList(list, uid);
+      if (found) return found;
+    }
+  }
+  for (const handler of doc.handlers) {
+    const found = findStepRefInList(handler.steps, uid);
+    if (found) return found;
+  }
+  return null;
+}
+
 function getListById(doc: TaskDocumentDraft, listId: string): StepDraft[] | null {
   const parts = listId.split(":");
   if (parts.length !== 3) return null;
@@ -134,25 +161,51 @@ function getListById(doc: TaskDocumentDraft, listId: string): StepDraft[] | null
     const handler = doc.handlers.find((item) => item.uid === uid);
     return handler ? handler.steps : null;
   }
+  if (kind === "if") {
+    const step = findStepRef(doc, uid);
+    if (!step) return null;
+    if (section === "then") return step.thenSteps;
+    if (section === "else") return step.elseSteps;
+    return null;
+  }
   return null;
 }
 
 function findStepLocation(doc: TaskDocumentDraft, uid: string): StepLocation | null {
-  const lists: Array<{ listId: string; list: StepDraft[]; taskUid: string | null }> = [];
+  const search = (
+    list: StepDraft[],
+    listId: string,
+    taskUid: string | null,
+  ): StepLocation | null => {
+    for (let index = 0; index < list.length; index += 1) {
+      const step = list[index];
+      if (step.uid === uid) {
+        return { listId, list, index, step, taskUid };
+      }
+      if (step.action === "if") {
+        const nested =
+          search(step.thenSteps, `if:${step.uid}:then`, taskUid) ??
+          search(step.elseSteps, `if:${step.uid}:else`, taskUid);
+        if (nested) return nested;
+      }
+    }
+    return null;
+  };
+
   for (const task of doc.tasks) {
-    lists.push({ listId: `task:${task.uid}:steps`, list: task.steps, taskUid: task.uid });
-    lists.push({ listId: `task:${task.uid}:then`, list: task.thenSteps, taskUid: task.uid });
-    lists.push({ listId: `task:${task.uid}:else`, list: task.elseSteps, taskUid: task.uid });
-    lists.push({ listId: `task:${task.uid}:onFailure`, list: task.onFailure, taskUid: task.uid });
+    for (const [listId, list] of [
+      [`task:${task.uid}:steps`, task.steps],
+      [`task:${task.uid}:then`, task.thenSteps],
+      [`task:${task.uid}:else`, task.elseSteps],
+      [`task:${task.uid}:onFailure`, task.onFailure],
+    ] as Array<[string, StepDraft[]]>) {
+      const found = search(list, listId, task.uid);
+      if (found) return found;
+    }
   }
   for (const handler of doc.handlers) {
-    lists.push({ listId: `handler:${handler.uid}:steps`, list: handler.steps, taskUid: null });
-  }
-  for (const entry of lists) {
-    const index = entry.list.findIndex((step) => step.uid === uid);
-    if (index >= 0) {
-      return { ...entry, index, step: entry.list[index] };
-    }
+    const found = search(handler.steps, `handler:${handler.uid}:steps`, null);
+    if (found) return found;
   }
   return null;
 }
@@ -201,7 +254,8 @@ function selectStep(uid: string): void {
   const location = findStepLocation(currentDoc(), uid);
   if (!location) return;
   selectedStepUid.value = uid;
-  activeListId.value = location.listId;
+  activeListId.value =
+    location.step.action === "if" ? `if:${location.step.uid}:then` : location.listId;
   if (location.taskUid) selectedTaskUid.value = location.taskUid;
 }
 
@@ -237,6 +291,20 @@ function handleDrop(payload: { listId: string; index: number; data: unknown }): 
   if (!payload.data || typeof payload.data !== "object") return;
   const data = payload.data as { kind?: string; action?: StepActionKind; uid?: string };
   const next = clonePlain(currentDoc());
+  if (data.kind === "condition") {
+    if (payload.listId.startsWith("if:")) return;
+    const task = defaultTask("condition");
+    const parts = payload.listId.split(":");
+    const ownerIndex =
+      parts[0] === "task" ? next.tasks.findIndex((item) => item.uid === parts[1]) : -1;
+    const insertAt = ownerIndex >= 0 ? ownerIndex + 1 : next.tasks.length;
+    next.tasks.splice(insertAt, 0, task);
+    selectedTaskUid.value = task.uid;
+    selectedStepUid.value = null;
+    activeListId.value = defaultListId(task);
+    assignDoc(next);
+    return;
+  }
   const targetList = getListById(next, payload.listId);
   if (!targetList) return;
   let insertIndex = Math.max(0, Math.min(payload.index, targetList.length));
@@ -273,6 +341,16 @@ function handleTaskDrop(data: unknown, targetIndex: number): void {
   if (!data || typeof data !== "object") return;
   const payload = data as { kind?: string; uid?: string; action?: StepActionKind };
   const next = clonePlain(currentDoc());
+  if (payload.kind === "condition") {
+    const task = defaultTask("condition");
+    const index = Math.max(0, Math.min(targetIndex, next.tasks.length));
+    next.tasks.splice(index, 0, task);
+    selectedTaskUid.value = task.uid;
+    selectedStepUid.value = null;
+    activeListId.value = defaultListId(task);
+    assignDoc(next);
+    return;
+  }
   if (payload.kind === "task" && payload.uid) {
     const from = next.tasks.findIndex((task) => task.uid === payload.uid);
     if (from < 0) return;
@@ -332,6 +410,13 @@ function updateStep(patch: Partial<StepDraft>): void {
   });
 }
 
+function refreshStepUids(step: StepDraft): void {
+  step.uid = createUid("step");
+  if (step.action === "if") {
+    for (const nested of [...step.thenSteps, ...step.elseSteps]) refreshStepUids(nested);
+  }
+}
+
 function handleStepAction(payload: {
   listId: string;
   uid: string;
@@ -349,7 +434,7 @@ function handleStepAction(payload: {
     }
     if (payload.action === "duplicate") {
       const copy = clonePlain(list[index]);
-      copy.uid = createUid("step");
+      refreshStepUids(copy);
       list.splice(index + 1, 0, copy);
       selectedStepUid.value = copy.uid;
       activeListId.value = payload.listId;
@@ -604,7 +689,7 @@ const inputClass =
     </p>
 
     <div class="flex min-h-0 flex-1">
-      <ActionPalette @add="handlePaletteAdd" />
+      <ActionPalette @add="handlePaletteAdd" @add-condition="addTask('condition')" />
 
       <main class="scrollbar-thin min-h-0 min-w-0 flex-1 overflow-y-auto p-3">
         <div class="mx-auto max-w-[880px] space-y-3">
@@ -654,6 +739,7 @@ const inputClass =
             :total="currentDocComputed.tasks.length"
             :selected="selectedTaskUid === task.uid"
             :selected-step-uid="selectedStepUid"
+            :delims="currentDocComputed.delims"
             @update-task="(patch) => updateTask(task.uid, patch)"
             @delete-task="deleteTask(task.uid)"
             @move-task="(direction) => moveTask(task.uid, direction)"
@@ -729,9 +815,12 @@ const inputClass =
                   </button>
                 </div>
                 <div class="mt-2 space-y-1">
-                  <label class="text-[10px] text-muted-foreground">{{
-                    t("automation.builder.handlerRun")
-                  }}</label>
+                  <div class="flex items-center justify-between gap-2">
+                    <label class="text-[10px] text-muted-foreground">{{
+                      t("automation.builder.handlerRun")
+                    }}</label>
+                    <VariablePicker :delims="currentDocComputed.delims" />
+                  </div>
                   <input
                     :value="handler.run"
                     :class="inputClass"
@@ -846,7 +935,11 @@ const inputClass =
         </div>
       </main>
 
-      <StepInspector :step="selectedStep" @update="updateStep" />
+      <StepInspector
+        :step="selectedStep"
+        :delims="currentDocComputed.delims"
+        @update="updateStep"
+      />
 
       <aside
         v-if="showYaml"
@@ -870,6 +963,7 @@ const inputClass =
       :commands="draft.commands"
       :info-text="draft.infoText"
       :version="draft.version"
+      :delims="currentDocComputed.delims"
       @apply="applyMeta"
     />
   </div>

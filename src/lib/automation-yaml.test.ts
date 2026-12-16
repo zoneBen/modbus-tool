@@ -224,4 +224,85 @@ describe("automation visual builder YAML", () => {
     expect(draft.documents["task.yaml"].tasks[0].thenSteps).toHaveLength(1);
     expect(draft.documents["task.yaml"].handlers[0].steps).toHaveLength(1);
   });
+
+  it("round-trips nested step-level if/else branches", () => {
+    const doc = defaultDocument();
+    const task = defaultTask("steps");
+    const outer = defaultStep("if");
+    outer.ifExpr = "env == 'prod'";
+    const inner = defaultStep("if");
+    inner.ifExpr = "dry_run == false";
+    inner.thenSteps = [defaultStep("run")];
+    inner.thenSteps[0].run = "echo inner-then";
+    inner.elseSteps = [defaultStep("run")];
+    inner.elseSteps[0].run = "echo inner-else";
+    outer.thenSteps = [inner];
+    outer.elseSteps = [defaultStep("run")];
+    outer.elseSteps[0].run = "echo outer-else";
+    task.steps = [outer];
+    doc.tasks = [task];
+
+    const yaml = serializeTaskDocument(doc);
+    const parsed = parseYaml(yaml) as {
+      tasks: Array<{
+        steps: Array<{
+          if: string;
+          then: Array<{ if: string; then: Array<{ run: string }>; else: Array<{ run: string }> }>;
+          else: Array<{ run: string }>;
+        }>;
+      }>;
+    };
+    const step = parsed.tasks[0].steps[0];
+    expect(step.if).toBe("env == 'prod'");
+    expect(step.then[0].if).toBe("dry_run == false");
+    expect(step.then[0].then[0].run).toBe("echo inner-then");
+    expect(step.then[0].else[0].run).toBe("echo inner-else");
+    expect(step.else[0].run).toBe("echo outer-else");
+
+    const draft = sourceToDraft({
+      info: {
+        id: "nested",
+        taskCode: "nested",
+        name: "nested",
+        author: "",
+        downloadUrl: "",
+        taskType: "",
+        version: "v1.0",
+        description: "",
+      },
+      commands: [{ name: "Run", taskFile: "task.yaml", description: "", params: [] }],
+      files: { "task.yaml": yaml },
+      infoText: "",
+      version: "v1.0",
+    });
+    const roundStep = draft.documents["task.yaml"].tasks[0].steps[0];
+    expect(roundStep.action).toBe("if");
+    expect(roundStep.ifExpr).toBe("env == 'prod'");
+    expect(roundStep.thenSteps[0].action).toBe("if");
+    expect(roundStep.thenSteps[0].thenSteps[0].run).toBe("echo inner-then");
+    expect(roundStep.thenSteps[0].elseSteps[0].run).toBe("echo inner-else");
+    expect(roundStep.elseSteps[0].run).toBe("echo outer-else");
+  });
+
+  it("preserves file-type command parameters in package source", () => {
+    const draft = defaultPackageDraft();
+    const command = draft.commands[0];
+    command.params = [
+      {
+        name: "安装包",
+        code: "installer",
+        type: "file",
+        enumValues: "",
+        default: "",
+        required: true,
+        description: "选择要安装的本地安装包",
+      },
+    ];
+    const source = buildPackageSource(draft);
+    expect(source.commands[0].params[0]).toMatchObject({
+      code: "installer",
+      type: "file",
+      required: true,
+    });
+  });
 });

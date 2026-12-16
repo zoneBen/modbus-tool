@@ -3,15 +3,20 @@ import { ArrowDown, ArrowUp, GripVertical, Trash2 } from "@lucide/vue";
 import { ref } from "vue";
 import { useI18n } from "vue-i18n";
 import StepList from "@/components/automation/builder/StepList.vue";
+import VariablePicker from "@/components/automation/builder/VariablePicker.vue";
 import type { TaskDraft } from "@/types/automation";
 
-const props = defineProps<{
-  task: TaskDraft;
-  index: number;
-  total: number;
-  selected: boolean;
-  selectedStepUid?: string | null;
-}>();
+const props = withDefaults(
+  defineProps<{
+    task: TaskDraft;
+    index: number;
+    total: number;
+    selected: boolean;
+    selectedStepUid?: string | null;
+    delims?: string;
+  }>(),
+  { delims: "dollar" },
+);
 const emit = defineEmits<{
   (event: "update-task", patch: Partial<TaskDraft>): void;
   (event: "delete-task"): void;
@@ -150,9 +155,12 @@ function onDrop(event: DragEvent): void {
     <div class="space-y-2.5 p-3">
       <template v-if="task.mode === 'condition'">
         <div class="space-y-1">
-          <label class="text-[10px] text-muted-foreground">{{
-            t("automation.builder.condition")
-          }}</label>
+          <div class="flex items-center justify-between gap-2">
+            <label class="text-[10px] text-muted-foreground">{{
+              t("automation.builder.condition")
+            }}</label>
+            <VariablePicker mode="expr" />
+          </div>
           <input
             :value="task.condition"
             class="h-8 w-full rounded-md border border-hairline-strong bg-well px-2 font-mono text-[11px] outline-none focus:border-signal/40"
@@ -199,6 +207,12 @@ function onDrop(event: DragEvent): void {
       </template>
 
       <template v-else>
+        <div class="flex items-center justify-between gap-2">
+          <span class="text-[10px] text-muted-foreground">{{
+            t("automation.builder.fields.runCommand")
+          }}</span>
+          <VariablePicker :delims="delims" />
+        </div>
         <textarea
           :value="task.run"
           rows="3"

@@ -17,6 +17,7 @@ import { useAutomationStore } from "@/stores/automation";
 import { useSettingsStore } from "@/stores/settings";
 import { useSshStore } from "@/stores/ssh";
 import { hostInputFromProfile, resolveProjectHostInput } from "@/lib/automation-hosts";
+import { ipc } from "@/lib/ipc";
 import { toolErrorText } from "@/lib/tool-error";
 import type { CommandParam, PackageSource, TaskCommand } from "@/types/automation";
 
@@ -264,6 +265,12 @@ function validateAndBuildParams(): Record<string, string> | null {
         toast.error(`${param.name}: ${t("automation.run.invalidEnum")}`);
         return null;
       }
+    } else if (param.type === "file") {
+      value = value.trim();
+      if (param.required && !value) {
+        toast.error(`${param.name}: ${t("automation.run.required")}`);
+        return null;
+      }
     } else if (param.required && !value.trim()) {
       toast.error(`${param.name}: ${t("automation.run.required")}`);
       return null;
@@ -271,6 +278,15 @@ function validateAndBuildParams(): Record<string, string> | null {
     result[param.code] = value;
   }
   return result;
+}
+
+async function pickParamFile(param: CommandParam): Promise<void> {
+  try {
+    const path = await ipc.pickFile();
+    if (path) params.value[param.code] = path;
+  } catch (cause: unknown) {
+    toast.error(toolErrorText(t, cause));
+  }
 }
 
 async function start(): Promise<void> {
@@ -490,7 +506,7 @@ watch(
                   v-for="param in activeParams"
                   :key="param.code"
                   class="space-y-1"
-                  :class="param.type === 'boolean' ? 'col-span-2' : ''"
+                  :class="param.type === 'boolean' || param.type === 'file' ? 'col-span-2' : ''"
                 >
                   <label class="flex items-center gap-1 text-[10.5px] text-muted-foreground">
                     <span>{{ param.name || param.code }}</span>
@@ -526,6 +542,29 @@ watch(
                     />
                     <span>{{ param.description || param.name || param.code }}</span>
                   </label>
+                  <div v-else-if="param.type === 'file'" class="flex items-center gap-1.5">
+                    <Input
+                      v-model="params[param.code]"
+                      class="h-8 flex-1 rounded-md border-hairline-strong bg-well font-mono text-[11px]"
+                      :placeholder="t('automation.run.filePlaceholder')"
+                    />
+                    <button
+                      type="button"
+                      class="h-8 shrink-0 rounded-md border border-hairline-strong bg-well px-2.5 text-[11px] text-foreground transition-colors hover:bg-overlay-3"
+                      @click="pickParamFile(param)"
+                    >
+                      {{ t("automation.run.pickFile") }}
+                    </button>
+                    <button
+                      v-if="params[param.code]"
+                      type="button"
+                      class="h-8 shrink-0 rounded-md border border-hairline-strong bg-well px-2 text-[11px] text-muted-foreground transition-colors hover:bg-error/10 hover:text-error"
+                      :title="t('automation.run.clearFile')"
+                      @click="params[param.code] = ''"
+                    >
+                      ×
+                    </button>
+                  </div>
                   <Input
                     v-else
                     v-model="params[param.code]"
@@ -535,6 +574,12 @@ watch(
                     class="numeric h-8 rounded-md border-hairline-strong bg-well text-[11.5px]"
                     :placeholder="param.description || param.code"
                   />
+                  <p
+                    v-if="param.type === 'file' && !param.description"
+                    class="text-[9.5px] text-muted-foreground"
+                  >
+                    {{ t("automation.run.fileHint") }}
+                  </p>
                   <p
                     v-if="param.description && param.type !== 'boolean'"
                     class="text-[9.5px] text-muted-foreground"

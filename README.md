@@ -26,7 +26,7 @@
 - **浏览器 Demo**：无需 Rust 即可体验完整界面，并在浏览器内生成真实结构的 MBAP/RTU 帧、主站/从站数据、扫描过程与曲线
 - **工作区持久化**：会话、链路参数、读取定义、点位、别名、告警规则与模拟配置自动保存在本机；重新打开应用后恢复上次配置，但所有会话默认保持断开，需要手动点击连接；网络助手与界面偏好同样保留，链路不会自动启动
 - **全局配置导入/导出**：左侧栏设置按钮上方提供导入与导出按钮，一次保存或恢复全部软件配置，包括界面偏好、工作区会话、读取定义、点位、别名、告警规则、模拟映射、网络助手会话、工具箱选择与工具默认参数、MQTT Broker 与订阅（不含密码）；导入前二次确认，导入后所有链路保持断开
-- **任务自动化**：内嵌 Rust 版 SSH 自动化引擎（兼容 sshtool YAML 全部步骤与修饰符：run/upload/download/wait_for/kill_process/template/lineinfile/set_fact/assert/join/flush_handlers，条件分支、loop/register、retries/until/changed_when/failed_when、handlers/notify、background/async 作业、sudo 包装与 Go 风格模板/表达式），支持离线 dry-run、多主机并发与 serial 限流、实时日志流、停止运行与结构化结果
+- **任务自动化**：内嵌 Rust 版 SSH 自动化引擎（兼容 sshtool YAML 全部步骤与修饰符：run/upload/download/wait_for/kill_process/template/lineinfile/set_fact/assert/join/flush_handlers，任务级与步骤级嵌套 if/else 分支、命令参数支持开关/数值/文本/枚举/文件（安装包）类型、内置变量选择器（按分组搜索并插入当前输入框）、loop/register、retries/until/changed_when/failed_when、handlers/notify、background/async 作业、sudo 包装与 Go 风格模板/表达式），支持离线 dry-run、多主机并发与 serial 限流、实时日志流、停止运行与结构化结果
 - **自动化任务库与项目**：项目直接复用现有 SSH 配置作为执行主机并从加密凭据库读取密码/密钥，不保存第二份密码；支持任务包 zip 导入/导出、本地任务库与远端任务市场下载（地址可配置）、免登录公告、本地历史记录与完整包导出/重试上传
 - **主机操作审计**：每次运行按主机/任务/步骤持久化操作审计记录（状态、说明、输出摘要、错误、时间与日志文件），历史详情可按主机筛选查看操作审计与完整日志
 - **SSH 客户端融合**：SSH 配置新增可选设备编码 `code`，SSH 工作区提供紧凑的「运行任务」入口，可直接以当前 SSH 主机快速运行任务并跳转审计历史

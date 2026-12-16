@@ -88,7 +88,12 @@ function parseStep(raw: unknown): StepDraft {
     step.loopList = raw.loop.map((item) => str(item)).join("\n");
   }
 
-  if (raw.run !== undefined) {
+  if (raw.if !== undefined) {
+    step.action = "if";
+    step.ifExpr = str(raw.if);
+    step.thenSteps = Array.isArray(raw.then) ? raw.then.map(parseStep) : [];
+    step.elseSteps = Array.isArray(raw.else) ? raw.else.map(parseStep) : [];
+  } else if (raw.run !== undefined) {
     step.action = "run";
     step.run = str(raw.run);
   } else if (isRecord(raw.upload)) {
@@ -271,6 +276,11 @@ function serializeStep(step: StepDraft): Record<string, unknown> {
   setIfText(out, "name", step.name);
 
   switch (step.action) {
+    case "if":
+      out.if = step.ifExpr;
+      out.then = step.thenSteps.map(serializeStep);
+      if (step.elseSteps.length) out.else = step.elseSteps.map(serializeStep);
+      break;
     case "run":
       out.run = step.run;
       if (step.background) out.background = true;
@@ -370,29 +380,31 @@ function serializeStep(step: StepDraft): Record<string, unknown> {
       break;
   }
 
-  setIfText(out, "register", step.register);
-  setIfText(out, "cwd", step.cwd);
-  if (step.become) out.become = true;
-  setIfText(out, "creates", step.creates);
-  setIfText(out, "removes", step.removes);
-  if (step.ignoreErrors) out.ignore_errors = true;
-  setIfNumber(out, "retries", step.retries);
-  setIfNumber(out, "retry_delay", step.retryDelay);
-  setIfNumber(out, "timeout", step.timeout);
-  setIfText(out, "until", step.until);
-  setIfText(out, "changed_when", step.changedWhen);
-  setIfText(out, "failed_when", step.failedWhen);
-  if (step.loopMode === "expr" && step.loopExpr.trim() !== "") {
-    out.loop = step.loopExpr;
-  } else if (step.loopMode === "list") {
-    out.loop = step.loopList
-      .split("\n")
-      .map((line) => line.trim())
-      .filter(Boolean);
+  if (step.action !== "if") {
+    setIfText(out, "register", step.register);
+    setIfText(out, "cwd", step.cwd);
+    if (step.become) out.become = true;
+    setIfText(out, "creates", step.creates);
+    setIfText(out, "removes", step.removes);
+    if (step.ignoreErrors) out.ignore_errors = true;
+    setIfNumber(out, "retries", step.retries);
+    setIfNumber(out, "retry_delay", step.retryDelay);
+    setIfNumber(out, "timeout", step.timeout);
+    setIfText(out, "until", step.until);
+    setIfText(out, "changed_when", step.changedWhen);
+    setIfText(out, "failed_when", step.failedWhen);
+    if (step.loopMode === "expr" && step.loopExpr.trim() !== "") {
+      out.loop = step.loopExpr;
+    } else if (step.loopMode === "list") {
+      out.loop = step.loopList
+        .split("\n")
+        .map((line) => line.trim())
+        .filter(Boolean);
+    }
+    setIfText(out, "loop_var", step.loopVar);
+    const notify = splitList(step.notify);
+    if (notify.length) out.notify = notify;
   }
-  setIfText(out, "loop_var", step.loopVar);
-  const notify = splitList(step.notify);
-  if (notify.length) out.notify = notify;
   return out;
 }
 
@@ -461,7 +473,9 @@ function parseParam(raw: Partial<CommandParam>): CommandParam {
     name: raw.name ?? "",
     code: raw.code ?? "",
     type:
-      raw.type === "number" || raw.type === "boolean" || raw.type === "enum" ? raw.type : "string",
+      raw.type === "number" || raw.type === "boolean" || raw.type === "enum" || raw.type === "file"
+        ? raw.type
+        : "string",
     enumValues: raw.enumValues,
     default: raw.default ?? "",
     required: Boolean(raw.required),

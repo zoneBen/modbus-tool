@@ -74,3 +74,25 @@ docs/architecture.md   协议矩阵、Actor 与事件流、任务自动化架构
 - [设计文档](../设计文档.txt)
 
 任务自动化相关测试：`cargo test -p ssh-automation`（模板/表达式/校验/内存假主机执行语义）；设置 `SSH_AUTOMATION_TEST_HOST`、`SSH_AUTOMATION_TEST_USER`、`SSH_AUTOMATION_TEST_PASSWORD` 后运行 `cargo test -p ssh-automation --test real_ssh` 可执行真实主机冒烟测试（未设置时自动跳过，不要将凭据写入仓库）。
+
+## 自动化 YAML 步骤级 if/else 扩展
+
+除 sshtool 的任务级 `condition` + `then`/`else` 外，本项目的 Rust 引擎额外支持步骤级条件步骤：在 `steps`（以及嵌套分支、handler、`on_failure`）中可使用
+
+```yaml
+- if: env == 'prod'
+  then:
+    - run: echo prod
+    - if: dry_run == false
+      then:
+        - run: echo online
+  else:
+    - run: echo dev
+```
+
+`if` 步骤本身不接受修饰符，`then`/`else` 至少提供其一，分支内可继续嵌套 `if` 或任何普通步骤；可视化制作器动作面板中的「步骤级 if / else」支持拖入、嵌套、属性编辑与 YAML 往返。任务级条件卡片仍按 sshtool 原生语义保留。
+
+## 自动化参数类型与内置变量选择器
+
+- 命令参数（`package.json` 的 `commands[].params[]`）在原有 `string`/`number`/`boolean`/`enum` 基础上新增 `file` 类型（可视化制作器中显示为「文件 / 安装包」）。运行任务时可通过「选择文件」在本地挑选安装包或任意文件，其绝对路径会作为参数变量传给任务引擎（例如在 `upload.src` 中使用 `${.参数名}`，按任务 `delims` 渲染）。
+- 任务制作器的步骤属性面板、任务条件/命令、Handler、包信息参数默认值等支持模板/表达式的位置均提供「变量」按钮，打开内置变量选择器：按主机与连接、运行信息、日期时间、主机状态事实、步骤与循环分组展示并支持搜索，点击后插入到当前聚焦输入框的光标位置（模板字段生成 `${.name}` / `{{.name}}`，表达式字段生成裸变量名）。变量清单定义在 `src/lib/automation-variables.ts`。

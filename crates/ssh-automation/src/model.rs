@@ -64,6 +64,14 @@ pub struct Handler {
 pub struct Step {
     #[serde(default)]
     pub name: String,
+    /// Step-level nested conditional: `if: <expr>` with optional `then`/`else`
+    /// step lists. This is a builder/engine extension beyond sshtool YAML.
+    #[serde(rename = "if", default)]
+    pub r#if: String,
+    #[serde(default)]
+    pub then: Vec<Step>,
+    #[serde(rename = "else", default)]
+    pub r#else: Vec<Step>,
     #[serde(default)]
     pub run: String,
     #[serde(default)]
