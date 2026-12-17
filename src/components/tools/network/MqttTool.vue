@@ -13,6 +13,7 @@ import {
 import { computed, nextTick, onMounted, ref, watch } from "vue";
 import { useI18n } from "vue-i18n";
 import { toast } from "vue-sonner";
+import EncodingSelect from "@/components/common/EncodingSelect.vue";
 import FormSelect from "@/components/common/FormSelect.vue";
 import ToolPanelFrame from "@/components/tools/ToolPanelFrame.vue";
 import { useCopyFeedback } from "@/composables/useCopyFeedback";
@@ -20,7 +21,9 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Switch } from "@/components/ui/switch";
+import { useEncodingPreference } from "@/composables/useEncodingPreference";
 import { ipc } from "@/lib/ipc";
+import { decodeHexToText } from "@/lib/text-encoding";
 import { toolErrorText } from "@/lib/tool-error";
 import { useMqttStore } from "@/stores/mqtt";
 import type { MqttBrokerConfig } from "@/stores/mqtt";
@@ -37,6 +40,8 @@ const publishMode = ref<"text" | "hex">("text");
 const publishQos = ref(0);
 const publishRetain = ref(false);
 const logMode = ref<"text" | "hex">("text");
+const displayEncoding = useEncodingPreference("mt.encoding.display");
+const publishEncoding = useEncodingPreference("mt.encoding.send");
 const messageBox = ref<HTMLElement | null>(null);
 
 const active = computed(() => mqtt.brokers.find((broker) => broker.id === mqtt.activeId) ?? null);
@@ -199,6 +204,7 @@ async function publish(): Promise<void> {
       publishMode.value,
       publishQos.value,
       publishRetain.value,
+      publishEncoding.value,
     );
   } catch (cause: unknown) {
     toast.error(toolErrorText(t, cause));
@@ -221,7 +227,10 @@ function formatTime(timestampMs: number): string {
 }
 
 function entryPayload(entry: { payloadText: string; payloadHex: string }): string {
-  return logMode.value === "hex" ? entry.payloadHex : entry.payloadText;
+  if (logMode.value === "hex") return entry.payloadHex;
+  return entry.payloadHex
+    ? decodeHexToText(entry.payloadHex, displayEncoding.value)
+    : entry.payloadText;
 }
 </script>
 
@@ -515,6 +524,15 @@ function entryPayload(entry: { payloadText: string; payloadHex: string }): strin
                 <Switch v-model="publishRetain" />
                 Retain
               </label>
+              <div v-if="publishMode === 'text'" class="flex items-center gap-1">
+                <span class="text-[10.5px] text-muted-foreground">{{
+                  t("networkTools.mqtt.encoding")
+                }}</span>
+                <EncodingSelect
+                  v-model="publishEncoding"
+                  :title="t('networkTools.mqtt.encoding')"
+                />
+              </div>
               <span class="text-[10px] text-muted-foreground">{{
                 t("networkTools.mqtt.publishHint")
               }}</span>
@@ -557,6 +575,11 @@ function entryPayload(entry: { payloadText: string; payloadHex: string }): strin
               >
                 {{ t("networkTools.mqtt.hex") }}
               </button>
+              <EncodingSelect
+                v-if="logMode === 'text'"
+                v-model="displayEncoding"
+                :title="t('networkTools.mqtt.encoding')"
+              />
               <Button
                 variant="ghost"
                 size="sm"

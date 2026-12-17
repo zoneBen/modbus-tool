@@ -1,5 +1,6 @@
 import { i18n } from "@/i18n";
 import { formatHexBytes } from "@/lib/format";
+import { decodeBytesToText, encodeTextBytes, type TextEncoding } from "@/lib/text-encoding";
 import type { RawSendMode } from "@/types/models";
 
 export const MAX_RAW_SEND_BYTES = 4096;
@@ -17,6 +18,25 @@ export function encodeRawPayload(
   suffix: RawSendSuffix = {},
 ): Uint8Array {
   const base = mode === "ascii" ? new TextEncoder().encode(data) : decodeHex(data);
+  return finishPayload(base, mode, suffix);
+}
+
+export async function encodeRawPayloadForEncoding(
+  data: string,
+  mode: RawSendMode,
+  suffix: RawSendSuffix = {},
+  encoding: TextEncoding = "utf-8",
+): Promise<Uint8Array> {
+  const base =
+    mode === "hex"
+      ? decodeHex(data)
+      : encoding === "utf-8"
+        ? new TextEncoder().encode(data)
+        : await encodeTextBytes(data, encoding);
+  return finishPayload(base, mode, suffix);
+}
+
+function finishPayload(base: Uint8Array, mode: RawSendMode, suffix: RawSendSuffix): Uint8Array {
   const hasSuffix = Boolean(suffix.appendCr || suffix.appendLf);
   if (!base.length && !hasSuffix) {
     throw new Error(
@@ -52,17 +72,13 @@ export function rawByteLength(
   }
 }
 
-export function formatDebugBytes(data: readonly number[], mode: "ascii" | "hex"): string {
+export function formatDebugBytes(
+  data: readonly number[],
+  mode: "ascii" | "hex",
+  encoding: TextEncoding = "utf-8",
+): string {
   if (mode === "hex") return formatHexBytes(data);
-  let text = "";
-  for (const byte of data) {
-    if (byte === 0x0a) text += "\n";
-    else if (byte === 0x0d) continue;
-    else if (byte === 0x09) text += "  ";
-    else if (byte >= 0x20 && byte <= 0x7e) text += String.fromCharCode(byte);
-    else text += "·";
-  }
-  return text;
+  return decodeBytesToText(data, encoding);
 }
 
 function decodeHex(data: string): Uint8Array {

@@ -2,16 +2,13 @@
 import { ArrowDownLeft, ArrowUpRight, Check, Copy, Radio } from "@lucide/vue";
 import { computed } from "vue";
 import { useI18n } from "vue-i18n";
+import EncodingSelect from "@/components/common/EncodingSelect.vue";
 import HexBytes from "@/components/monitor/HexBytes.vue";
 import { useCopyFeedback } from "@/composables/useCopyFeedback";
+import { useEncodingPreference } from "@/composables/useEncodingPreference";
 import { Button } from "@/components/ui/button";
-import {
-  formatAsciiBytes,
-  formatFunctionCode,
-  formatHexBytes,
-  formatLatency,
-  formatTime,
-} from "@/lib/format";
+import { formatFunctionCode, formatHexBytes, formatLatency, formatTime } from "@/lib/format";
+import { decodeBytesToText } from "@/lib/text-encoding";
 import { useSessionsStore } from "@/stores/sessions";
 import type { Frame } from "@/types/models";
 
@@ -22,6 +19,7 @@ const props = defineProps<{
 const sessions = useSessionsStore();
 const { t } = useI18n();
 const { copy, isCopied } = useCopyFeedback();
+const displayEncoding = useEncodingPreference("mt.encoding.display");
 
 const isTx = computed(() => props.frame?.direction === "tx");
 const sessionName = computed(() =>
@@ -139,11 +137,14 @@ async function copyFrame(): Promise<void> {
         </div>
 
         <div class="mt-3 space-y-1.5">
-          <p class="label-caps">{{ t("monitor.chars") }}</p>
+          <div class="flex items-center justify-between gap-2">
+            <p class="label-caps">{{ t("monitor.chars") }}</p>
+            <EncodingSelect v-model="displayEncoding" :title="t('monitor.encoding')" />
+          </div>
           <p
             class="numeric rounded-lg border border-hairline bg-well p-2 text-[12px] text-foreground"
           >
-            {{ formatAsciiBytes(frame.raw) }}
+            {{ decodeBytesToText(frame.raw, displayEncoding) }}
           </p>
         </div>
       </div>

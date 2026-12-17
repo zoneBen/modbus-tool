@@ -11,6 +11,7 @@ import {
 import { computed, nextTick, onBeforeUnmount, ref, watch } from "vue";
 import { useI18n } from "vue-i18n";
 import { toast } from "vue-sonner";
+import EncodingSelect from "@/components/common/EncodingSelect.vue";
 import { Button } from "@/components/ui/button";
 import {
   Dialog,
@@ -20,9 +21,11 @@ import {
   DialogTitle,
 } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
+import { useEncodingPreference } from "@/composables/useEncodingPreference";
 import { formatTime } from "@/lib/format";
 import { ipc } from "@/lib/ipc";
-import { encodeRawPayload, formatDebugBytes } from "@/lib/raw-send";
+import { encodeRawPayloadForEncoding, formatDebugBytes } from "@/lib/raw-send";
+import { bytesToHex } from "@/lib/text-encoding";
 import { useDebugStore } from "@/stores/debug";
 import { useSessionsStore } from "@/stores/sessions";
 import type { RawSendMode } from "@/types/models";
@@ -34,6 +37,8 @@ const { t } = useI18n();
 
 const sendMode = ref<RawSendMode>("ascii");
 const displayMode = ref<"ascii" | "hex">("ascii");
+const displayEncoding = useEncodingPreference("mt.encoding.display");
+const sendEncoding = useEncodingPreference("mt.encoding.send");
 const formats: Array<"ascii" | "hex"> = ["ascii", "hex"];
 const payload = ref("");
 const appendCr = ref(false);
@@ -43,22 +48,37 @@ const follow = ref(true);
 const listEl = ref<HTMLElement | null>(null);
 
 const session = computed(() => sessions.activeSession);
-const preview = computed<{ bytes: number | null; valid: boolean }>(() => {
+const preview = ref<{ bytes: number | null; valid: boolean }>({ bytes: 0, valid: true });
+let previewTimer: ReturnType<typeof setTimeout> | null = null;
+let previewSequence = 0;
+
+async function refreshPreview(): Promise<void> {
+  const sequence = ++previewSequence;
   if (!payload.value.length && !appendCr.value && !appendLf.value) {
-    return { bytes: 0, valid: true };
+    preview.value = { bytes: 0, valid: true };
+    return;
   }
   try {
-    return {
-      bytes: encodeRawPayload(payload.value, sendMode.value, {
-        appendCr: appendCr.value,
-        appendLf: appendLf.value,
-      }).length,
-      valid: true,
-    };
+    const bytes = await encodeRawPayloadForEncoding(
+      payload.value,
+      sendMode.value,
+      { appendCr: appendCr.value, appendLf: appendLf.value },
+      sendEncoding.value,
+    );
+    if (sequence === previewSequence) preview.value = { bytes: bytes.length, valid: true };
   } catch {
-    return { bytes: null, valid: false };
+    if (sequence === previewSequence) preview.value = { bytes: null, valid: false };
   }
-});
+}
+
+watch(
+  [payload, sendMode, sendEncoding, appendCr, appendLf],
+  () => {
+    if (previewTimer) clearTimeout(previewTimer);
+    previewTimer = setTimeout(() => void refreshPreview(), 120);
+  },
+  { immediate: true },
+);
 const canSend = computed(
   () =>
     debug.active &&
@@ -135,6 +155,7 @@ watch(open, async (isOpen) => {
 });
 
 onBeforeUnmount(() => {
+  if (previewTimer) clearTimeout(previewTimer);
   if (debug.active) void debug.stop();
 });
 
@@ -155,7 +176,7 @@ async function exportLogs(): Promise<void> {
         new Date(entry.timestamp).toISOString(),
         entry.direction.toUpperCase(),
         entry.data.length,
-        formatDebugBytes(entry.data, "ascii"),
+        formatDebugBytes(entry.data, "ascii", displayEncoding.value),
         formatDebugBytes(entry.data, "hex"),
       ]
         .map(csvCell)
@@ -183,11 +204,17 @@ async function send(): Promise<void> {
   if (!canSend.value || sending.value) return;
   sending.value = true;
   try {
+    const bytes = await encodeRawPayloadForEncoding(
+      payload.value,
+      sendMode.value,
+      { appendCr: appendCr.value, appendLf: appendLf.value },
+      sendEncoding.value,
+    );
     const count = await debug.send({
-      data: payload.value,
-      mode: sendMode.value,
-      appendCr: appendCr.value,
-      appendLf: appendLf.value,
+      data: bytesToHex(bytes),
+      mode: "hex",
+      appendCr: false,
+      appendLf: false,
     });
     toast.success(t("debug.sent", { count }), {
       description: t("debug.sentDescription"),
@@ -254,6 +281,10 @@ async function send(): Promise<void> {
         </span>
 
         <div class="ml-auto flex items-center gap-1.5">
+          <template v-if="displayMode === 'ascii'">
+            <span class="text-[10.5px] text-muted-foreground">{{ t("debug.encoding") }}</span>
+            <EncodingSelect v-model="displayEncoding" :title="t('debug.encoding')" />
+          </template>
           <span class="text-[10.5px] text-muted-foreground">{{ t("debug.display") }}</span>
           <div
             class="flex rounded-lg border border-hairline bg-well p-0.5"
@@ -364,7 +395,7 @@ async function send(): Promise<void> {
             <pre
               class="min-w-0 flex-1 whitespace-pre-wrap break-all font-mono text-[11.5px] leading-relaxed"
               :class="entry.direction === 'tx' ? 'text-signal/90' : 'text-foreground/90'"
-              >{{ formatDebugBytes(entry.data, displayMode) }}</pre>
+              >{{ formatDebugBytes(entry.data, displayMode, displayEncoding) }}</pre>
           </div>
         </div>
       </div>
@@ -451,6 +482,13 @@ async function send(): Promise<void> {
               {{ option }}
             </button>
           </div>
+
+          <EncodingSelect
+            v-if="sendMode === 'ascii'"
+            v-model="sendEncoding"
+            :disabled="!debug.active || sending"
+            :title="t('debug.sendEncoding')"
+          />
 
           <Button
             variant="outline"

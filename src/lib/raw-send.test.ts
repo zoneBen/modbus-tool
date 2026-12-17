@@ -1,5 +1,11 @@
 import { describe, expect, it } from "vitest";
-import { MAX_RAW_SEND_BYTES, encodeRawPayload, formatDebugBytes, rawByteLength } from "./raw-send";
+import {
+  MAX_RAW_SEND_BYTES,
+  encodeRawPayload,
+  encodeRawPayloadForEncoding,
+  formatDebugBytes,
+  rawByteLength,
+} from "./raw-send";
 
 describe("manual raw send encoding", () => {
   it("sends ASCII text verbatim", () => {
@@ -52,5 +58,19 @@ describe("manual raw send encoding", () => {
     const bytes = [0x41, 0x42, 0x0d, 0x0a, 0x00, 0xff];
     expect(formatDebugBytes(bytes, "ascii")).toBe("AB\n··");
     expect(formatDebugBytes(bytes, "hex")).toBe("41 42 0D 0A 00 FF");
+  });
+
+  it("decodes debug bytes with the selected encoding", () => {
+    const gbk = [0xd6, 0xd0, 0xce, 0xc4];
+    expect(formatDebugBytes(gbk, "ascii", "gbk")).toBe("中文");
+    expect(formatDebugBytes(gbk, "ascii", "utf-8")).toBe("····");
+    expect(formatDebugBytes(gbk, "hex", "gbk")).toBe("D6 D0 CE C4");
+  });
+
+  it("encodes text payloads with a selected encoding and suffix", async () => {
+    const utf8 = await encodeRawPayloadForEncoding("AB", "ascii", { appendCr: true }, "utf-8");
+    expect(Array.from(utf8)).toEqual([0x41, 0x42, 0x0d]);
+    const filtered = await encodeRawPayloadForEncoding("0x01 02", "hex", {}, "gbk");
+    expect(Array.from(filtered)).toEqual([0x01, 0x02]);
   });
 });

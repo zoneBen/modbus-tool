@@ -1,7 +1,8 @@
 <script setup lang="ts">
 import { Check, Copy, Terminal } from "@lucide/vue";
-import { ref } from "vue";
+import { computed, ref } from "vue";
 import { useI18n } from "vue-i18n";
+import EncodingSelect from "@/components/common/EncodingSelect.vue";
 import FormSelect from "@/components/common/FormSelect.vue";
 import ToolPanelFrame from "@/components/tools/ToolPanelFrame.vue";
 import { useCopyFeedback } from "@/composables/useCopyFeedback";
@@ -9,7 +10,9 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Switch } from "@/components/ui/switch";
+import { useEncodingPreference } from "@/composables/useEncodingPreference";
 import { ipc } from "@/lib/ipc";
+import { bytesToHex, decodeHexToText, encodeTextBytes } from "@/lib/text-encoding";
 import { useToolboxStore } from "@/stores/toolbox";
 import { toolErrorText } from "@/lib/tool-error";
 import type { TelnetResult } from "@/types/tools";
@@ -24,6 +27,8 @@ const payload = toolbox.toolPref("network.telnet.payload", "");
 const payloadMode = toolbox.toolPref<"ascii" | "hex">("network.telnet.mode", "ascii");
 const appendCr = toolbox.toolPref("network.telnet.appendCr", true);
 const appendLf = toolbox.toolPref("network.telnet.appendLf", false);
+const displayEncoding = useEncodingPreference("mt.encoding.display");
+const sendEncoding = useEncodingPreference("mt.encoding.send");
 const busy = ref(false);
 const result = ref<TelnetResult | null>(null);
 const error = ref<string | null>(null);
@@ -42,13 +47,20 @@ async function run(): Promise<void> {
   busy.value = true;
   error.value = null;
   try {
+    let wirePayload = payload.value.trim() || undefined;
+    let mode: "ascii" | "hex" = payloadMode.value;
+    if (wirePayload && mode === "ascii" && sendEncoding.value !== "utf-8") {
+      const bytes = await encodeTextBytes(wirePayload, sendEncoding.value);
+      wirePayload = bytesToHex(bytes);
+      mode = "hex";
+    }
     result.value = await ipc.toolTelnetTest({
       host: host.value.trim(),
       port: Math.max(1, Math.min(65_535, Number(port.value) || 23)),
       timeoutMs: Math.min(30_000, Math.max(100, Number(timeoutMs.value) || 3000)),
       readTimeoutMs: Math.min(10_000, Math.max(50, Number(readTimeoutMs.value) || 800)),
-      payload: payload.value.trim() || undefined,
-      payloadMode: payloadMode.value,
+      payload: wirePayload,
+      payloadMode: mode,
       appendCr: appendCr.value,
       appendLf: appendLf.value,
     });
@@ -59,6 +71,13 @@ async function run(): Promise<void> {
     busy.value = false;
   }
 }
+
+const displayText = computed(() => {
+  const current = result.value;
+  if (!current) return "";
+  if (!current.hex) return current.text;
+  return decodeHexToText(current.hex, displayEncoding.value);
+});
 
 const { copy: copyFeedback, isCopied } = useCopyFeedback();
 
@@ -137,7 +156,14 @@ async function copy(key: string, value: string): Promise<void> {
           <Label class="text-[11px] text-muted-foreground">{{
             t("networkTools.telnet.mode")
           }}</Label>
-          <FormSelect v-model="payloadMode" :options="modeOptions" />
+          <div class="flex items-center gap-1.5">
+            <FormSelect v-model="payloadMode" :options="modeOptions" />
+            <EncodingSelect
+              v-if="payloadMode === 'ascii'"
+              v-model="sendEncoding"
+              :title="t('networkTools.telnet.sendEncoding')"
+            />
+          </div>
         </div>
         <div class="col-span-2 flex items-end gap-3">
           <label class="flex items-center gap-2 text-[11px] text-muted-foreground">
@@ -174,13 +200,19 @@ async function copy(key: string, value: string): Promise<void> {
         <div class="grid gap-3 lg:grid-cols-2">
           <div class="rounded-xl border border-hairline">
             <div class="flex items-center justify-between border-b border-hairline px-3 py-2">
-              <span class="text-[11px] font-medium">ASCII</span>
+              <span class="flex items-center gap-2 text-[11px] font-medium">
+                ASCII
+                <EncodingSelect
+                  v-model="displayEncoding"
+                  :title="t('networkTools.telnet.encoding')"
+                />
+              </span>
               <Button
                 variant="ghost"
                 size="sm"
                 class="h-7 gap-1 text-[11px] text-muted-foreground"
-                :disabled="!result.text"
-                @click="copy('text', result.text)"
+                :disabled="!displayText"
+                @click="copy('text', displayText)"
               >
                 <Check v-if="isCopied('text')" class="size-3 text-signal" />
                 <Copy v-else class="size-3" />
@@ -189,7 +221,7 @@ async function copy(key: string, value: string): Promise<void> {
             </div>
             <pre
               class="scrollbar-thin max-h-[320px] overflow-auto whitespace-pre-wrap break-all px-3 py-2.5 text-[11px] text-muted-foreground"
-              >{{ result.text || "—" }}</pre>
+              >{{ displayText || "—" }}</pre>
           </div>
           <div class="rounded-xl border border-hairline">
             <div class="flex items-center justify-between border-b border-hairline px-3 py-2">

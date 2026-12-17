@@ -1,6 +1,7 @@
 import { defineStore } from "pinia";
 import { reactive, ref, watch } from "vue";
 import { ipc } from "@/lib/ipc";
+import { bytesToHex, encodeTextBytes, type TextEncoding } from "@/lib/text-encoding";
 import type { MqttMessage, MqttProtocol, MqttState, MqttStatus } from "@/types/tools";
 
 const STORAGE_KEY = "mt.mqtt.v1";
@@ -284,23 +285,45 @@ export const useMqttStore = defineStore("mqtt", () => {
     payloadMode: "text" | "hex",
     qos: number,
     retain: boolean,
+    encoding: TextEncoding = "utf-8",
   ): Promise<void> {
-    await ipc.toolMqttPublish({ brokerId, topic, payload, payloadMode, qos, retain });
-    const bytes = new TextEncoder().encode(payload);
+    if (payloadMode === "hex") {
+      await ipc.toolMqttPublish({ brokerId, topic, payload, payloadMode, qos, retain });
+      sequence += 1;
+      appendMessage(brokerId, {
+        id: `out-${Date.now()}-${sequence}`,
+        direction: "out",
+        topic,
+        payloadText: payload,
+        payloadHex: payload,
+        payloadBytes: Math.floor(payload.replace(/\s+/g, "").length / 2),
+        qos,
+        retain,
+        timestampMs: Date.now(),
+      });
+      return;
+    }
+    const bytes =
+      encoding === "utf-8"
+        ? new TextEncoder().encode(payload)
+        : await encodeTextBytes(payload, encoding);
+    const hex = bytesToHex(Array.from(bytes));
+    await ipc.toolMqttPublish({
+      brokerId,
+      topic,
+      payload: encoding === "utf-8" ? payload : hex,
+      payloadMode: encoding === "utf-8" ? "text" : "hex",
+      qos,
+      retain,
+    });
     sequence += 1;
     appendMessage(brokerId, {
       id: `out-${Date.now()}-${sequence}`,
       direction: "out",
       topic,
       payloadText: payload,
-      payloadHex:
-        payloadMode === "hex"
-          ? payload
-          : Array.from(bytes)
-              .map((byte) => byte.toString(16).padStart(2, "0").toUpperCase())
-              .join(" "),
-      payloadBytes:
-        payloadMode === "hex" ? Math.floor(payload.replace(/\s+/g, "").length / 2) : bytes.length,
+      payloadHex: hex,
+      payloadBytes: bytes.length,
       qos,
       retain,
       timestampMs: Date.now(),
