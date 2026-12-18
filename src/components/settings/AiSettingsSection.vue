@@ -287,7 +287,7 @@ onMounted(async () => {
           type="number"
           min="1"
           class="h-9 rounded-md border-hairline-strong bg-well text-[12px]"
-          placeholder="4096"
+          placeholder="16384"
         />
       </div>
       <div class="grid grid-cols-[150px_minmax(0,1fr)] items-center gap-3">
@@ -350,6 +350,42 @@ onMounted(async () => {
         </div>
         <p class="text-[11px] text-muted-foreground">{{ t("settingsPage.ai.skillsDirHint") }}</p>
       </div>
+    </div>
+  </section>
+
+  <section class="rounded-xl border border-hairline bg-overlay-1 p-5">
+    <h3 class="text-[13px] font-semibold">{{ t("settingsPage.ai.compactTitle") }}</h3>
+    <p class="mt-1 text-[11px] leading-relaxed text-muted-foreground">
+      {{ t("settingsPage.ai.compactHint") }}
+    </p>
+    <div class="mt-3 space-y-3 border-t border-hairline pt-3">
+      <div class="flex items-center justify-between gap-4">
+        <div>
+          <p class="text-[12px] font-medium">{{ t("settingsPage.ai.autoCompact") }}</p>
+          <p class="mt-0.5 text-[11px] text-muted-foreground">
+            {{ t("settingsPage.ai.autoCompactHint") }}
+          </p>
+        </div>
+        <Switch
+          :model-value="draft.autoCompact"
+          @update:model-value="(checked) => (draft.autoCompact = Boolean(checked))"
+        />
+      </div>
+      <div class="grid grid-cols-[150px_minmax(0,1fr)] items-center gap-3">
+        <label class="text-[12px] text-muted-foreground" for="ai-compact-chars">
+          {{ t("settingsPage.ai.autoCompactChars") }}
+        </label>
+        <Input
+          id="ai-compact-chars"
+          v-model.number="draft.autoCompactChars"
+          type="number"
+          min="10000"
+          max="2000000"
+          step="10000"
+          class="h-9 rounded-md border-hairline-strong bg-well text-[12px]"
+        />
+      </div>
+      <p class="text-[11px] text-muted-foreground">{{ t("settingsPage.ai.compactCharsHint") }}</p>
     </div>
   </section>
 

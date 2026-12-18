@@ -101,6 +101,7 @@ import type {
   AiAuditRecord,
   AiChatRequest,
   AiChatStart,
+  AiCompactResult,
   AiConfig,
   AiConfigView,
   AiConversationDetail,
@@ -386,6 +387,8 @@ function createTauriBridge(): IpcApi {
     aiConversationsList: () => invoke<AiConversationSummary[]>("ai_conversations_list"),
     aiConversationGet: (id: string) => invoke<AiConversationDetail>("ai_conversation_get", { id }),
     aiConversationDelete: (id: string) => invoke<void>("ai_conversation_delete", { id }),
+    aiConversationCompact: (id: string) =>
+      invoke<AiCompactResult>("ai_conversation_compact", { id }),
     aiAuditList: (limit?: number) =>
       invoke<AiAuditRecord[]>("ai_audit_list", { limit: limit ?? null }),
     aiReportsList: (query?: string) =>

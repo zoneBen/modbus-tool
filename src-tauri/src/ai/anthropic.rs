@@ -10,7 +10,9 @@ use super::provider::{ChatMessage, ChatToolCall};
 use super::redact::safe_text;
 
 pub const ANTHROPIC_VERSION: &str = "2023-06-01";
-pub const DEFAULT_MAX_TOKENS: u32 = 4096;
+pub const DEFAULT_MAX_TOKENS: u32 = 16384;
+/// Upper bound used when auto-escalating the output budget for reasoning models.
+pub const MAX_AUTO_MAX_TOKENS: u32 = 32768;
 
 /// Normalize a Claude Code style `ANTHROPIC_BASE_URL` into the `/v1/messages`
 /// endpoint (e.g. `https://opencode.ai/inference/go` ->

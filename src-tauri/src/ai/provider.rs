@@ -246,31 +246,64 @@ impl ProviderClient {
             return Err(CANCELLED.to_owned());
         }
         let timeout = Duration::from_millis(self.timeout_ms.clamp(10_000, 600_000));
-        let request_future = async {
-            match self.protocol {
-                ProviderProtocol::OpenAi => {
-                    self.send_openai(messages, tools, cancel, on_delta).await
+        match self.protocol {
+            ProviderProtocol::OpenAi => {
+                let completed = match tokio::time::timeout(
+                    timeout,
+                    self.send_openai(messages, tools, cancel, on_delta),
+                )
+                .await
+                {
+                    Ok(result) => result?,
+                    Err(_) => return Err(self.timeout_error()),
+                };
+                if completed.content.trim().is_empty() && completed.tool_calls.is_empty() {
+                    return Err(empty_response_error(self.protocol, &completed));
                 }
-                ProviderProtocol::Anthropic => {
-                    self.send_anthropic(messages, tools, cancel, on_delta).await
+                Ok(completed)
+            }
+            ProviderProtocol::Anthropic => {
+                let configured = self.max_tokens;
+                let mut budget = configured.unwrap_or(anthropic::DEFAULT_MAX_TOKENS);
+                loop {
+                    let completed = match tokio::time::timeout(
+                        timeout,
+                        self.send_anthropic(messages, tools, cancel, on_delta, budget),
+                    )
+                    .await
+                    {
+                        Ok(result) => result?,
+                        Err(_) => return Err(self.timeout_error()),
+                    };
+                    if !(completed.content.trim().is_empty() && completed.tool_calls.is_empty()) {
+                        return Ok(completed);
+                    }
+                    let finish = completed.finish_reason.as_deref().unwrap_or_default();
+                    let truncated = matches!(finish, "max_tokens" | "length");
+                    // When maxTokens is left empty (auto mode), raise the output
+                    // budget once so reasoning-heavy models can finish their reply.
+                    if configured.is_none() && truncated && budget < anthropic::MAX_AUTO_MAX_TOKENS
+                    {
+                        budget = anthropic::MAX_AUTO_MAX_TOKENS.min(budget.saturating_mul(2));
+                        continue;
+                    }
+                    let mut message = empty_response_error(self.protocol, &completed);
+                    if configured.is_none() {
+                        message.push_str(&format!("（已自动尝试 max_tokens={budget}）"));
+                    }
+                    return Err(message);
                 }
             }
-        };
-        let completed = match tokio::time::timeout(timeout, request_future).await {
-            Ok(result) => result?,
-            Err(_) => {
-                return Err(format!(
-                    "LLM 请求超时（{} ms），可在设置中调大超时时间（协议 {}，模型 {}）",
-                    self.timeout_ms,
-                    self.protocol_label(),
-                    self.model
-                ));
-            }
-        };
-        if completed.content.trim().is_empty() && completed.tool_calls.is_empty() {
-            return Err(empty_response_error(self.protocol, &completed));
         }
-        Ok(completed)
+    }
+
+    fn timeout_error(&self) -> String {
+        format!(
+            "LLM 请求超时（{} ms），可在设置中调大超时时间（协议 {}，模型 {}）",
+            self.timeout_ms,
+            self.protocol_label(),
+            self.model
+        )
     }
 
     async fn send_openai(
@@ -361,13 +394,9 @@ impl ProviderClient {
         tools: &[Value],
         cancel: &AiCancel,
         on_delta: &mut (dyn FnMut(&str) + Send),
+        max_tokens: u32,
     ) -> Result<ChatMessage, String> {
-        let body = anthropic::build_request_body(
-            &self.model,
-            self.max_tokens.unwrap_or(anthropic::DEFAULT_MAX_TOKENS),
-            messages,
-            tools,
-        );
+        let body = anthropic::build_request_body(&self.model, max_tokens, messages, tools);
         let client = reqwest::Client::builder()
             .connect_timeout(Duration::from_secs(15))
             .build()

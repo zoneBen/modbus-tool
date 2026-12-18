@@ -3,6 +3,7 @@
 
 pub mod agent;
 pub mod anthropic;
+pub mod compact;
 pub mod model;
 pub mod provider;
 pub mod redact;
@@ -24,9 +25,9 @@ use crate::tools::model::{ToolErrorDto, ToolResult};
 use crate::tools::secrets;
 
 use model::{
-    AiAuditInsert, AiAuditRecord, AiChatRequest, AiChatStart, AiConfig, AiConfigView,
-    AiConversationDetail, AiConversationSummary, AiDiagnosticRecord, AiProviderConfig,
-    AiReportDetail, AiReportSummary, AiUiContext, AutonomyMode, SECRET_API_KEY,
+    AiAuditInsert, AiAuditRecord, AiChatRequest, AiChatStart, AiCompactResult, AiConfig,
+    AiConfigView, AiConversationDetail, AiConversationSummary, AiDiagnosticRecord,
+    AiProviderConfig, AiReportDetail, AiReportSummary, AiUiContext, AutonomyMode, SECRET_API_KEY,
 };
 use runtime::{AiCancel, AiRuntime, ToolCallCtx};
 use store::AiStore;
@@ -230,6 +231,41 @@ impl AiManager {
         self.approvals.resolve(run_id, call_id, approved)
     }
 
+    pub async fn compact_conversation(
+        &self,
+        conversation_id: &str,
+    ) -> Result<AiCompactResult, String> {
+        if !self.runtime.store.conversation_exists(conversation_id) {
+            return Err("会话不存在或已删除".to_owned());
+        }
+        let config = load_config(&self.runtime.app_data_dir);
+        let client = provider::ProviderClient::from_config(&config.provider, self.api_key())?
+            .with_session_id(format!("{conversation_id}:compact"));
+        let cancel = AiCancel::new();
+        let active = self
+            .runtime
+            .store
+            .active_conversation_messages(conversation_id);
+        let outcome = compact::compact_messages_with_client(
+            &self.runtime,
+            &client,
+            conversation_id,
+            &cancel,
+            &active,
+        )
+        .await?;
+        let conversation = self
+            .runtime
+            .store
+            .get_conversation(conversation_id)
+            .ok_or_else(|| "会话不存在".to_owned())?;
+        Ok(AiCompactResult {
+            compacted: outcome.is_some(),
+            compacted_messages: outcome.map(|(_, count)| count).unwrap_or(0),
+            conversation,
+        })
+    }
+
     pub async fn test_connection(
         &self,
         provider_override: Option<AiProviderConfig>,
@@ -413,6 +449,18 @@ pub fn ai_conversation_get(
 }
 
 #[tauri::command]
+pub async fn ai_conversation_compact(
+    manager: State<'_, Arc<AiManager>>,
+    id: String,
+) -> ToolResult<AiCompactResult> {
+    manager
+        .inner()
+        .compact_conversation(&id)
+        .await
+        .map_err(ai_error)
+}
+
+#[tauri::command]
 pub fn ai_conversation_delete(manager: State<'_, Arc<AiManager>>, id: String) -> ToolResult<()> {
     manager
         .runtime
@@ -512,5 +560,7 @@ mod tests {
         assert!(config.capabilities.mqtt);
         assert!(config.skills_from_cwd);
         assert!(config.skills_dir.is_empty());
+        assert!(config.auto_compact);
+        assert_eq!(config.auto_compact_chars, 200_000);
     }
 }

@@ -200,6 +200,17 @@ pub struct AiConfig {
     /// Optional external skill directory (absolute, or relative to cwd).
     #[serde(default)]
     pub skills_dir: String,
+    /// Automatically compact older conversation messages into a summary when
+    /// the active transcript exceeds `auto_compact_chars`.
+    #[serde(default = "default_true")]
+    pub auto_compact: bool,
+    /// Approximate character count that triggers automatic context compaction.
+    #[serde(default = "default_auto_compact_chars")]
+    pub auto_compact_chars: u32,
+}
+
+fn default_auto_compact_chars() -> u32 {
+    200_000
 }
 
 impl Default for AiConfig {
@@ -213,6 +224,8 @@ impl Default for AiConfig {
             max_steps: default_max_steps(),
             skills_from_cwd: true,
             skills_dir: String::new(),
+            auto_compact: true,
+            auto_compact_chars: default_auto_compact_chars(),
         }
     }
 }
@@ -421,6 +434,14 @@ pub struct AiConversationSummary {
     pub created_at_ms: i64,
     pub updated_at_ms: i64,
     pub message_count: i64,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AiCompactResult {
+    pub compacted: bool,
+    pub compacted_messages: u32,
+    pub conversation: AiConversationDetail,
 }
 
 #[derive(Debug, Clone, Serialize)]

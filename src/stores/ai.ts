@@ -5,6 +5,7 @@ import { ipc } from "@/lib/ipc";
 import type {
   AiAuditRecord,
   AiChatRequest,
+  AiCompactResult,
   AiConfig,
   AiConfigView,
   AiConversationSummary,
@@ -58,6 +59,7 @@ export const useAiStore = defineStore("ai", () => {
   const activeConversationId = ref<string | null>(null);
   const messages = ref<AiMessageDto[]>([]);
   const loadingConversation = ref(false);
+  const compacting = ref(false);
 
   const activeRunId = ref<string | null>(null);
   const streamingText = ref("");
@@ -175,6 +177,21 @@ export const useAiStore = defineStore("ai", () => {
     messages.value = [];
     runStatus.value = "idle";
     resetRunState();
+  }
+
+  async function compactActiveConversation(): Promise<AiCompactResult> {
+    const conversationId = activeConversationId.value;
+    if (!conversationId) throw new Error("当前没有可压缩的对话");
+    compacting.value = true;
+    try {
+      const result = await ipc.aiConversationCompact(conversationId);
+      if (activeConversationId.value === conversationId) {
+        messages.value = result.conversation.messages;
+      }
+      return result;
+    } finally {
+      compacting.value = false;
+    }
   }
 
   async function deleteConversation(conversationId: string): Promise<void> {
@@ -368,6 +385,7 @@ export const useAiStore = defineStore("ai", () => {
     activeConversationId,
     messages,
     loadingConversation,
+    compacting,
     activeRunId,
     streamingText,
     liveToolCalls,
@@ -392,6 +410,7 @@ export const useAiStore = defineStore("ai", () => {
     openConversation,
     newConversation,
     deleteConversation,
+    compactActiveConversation,
     sendMessage,
     stopRun,
     respondApproval,

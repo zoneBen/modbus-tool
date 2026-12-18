@@ -10,6 +10,7 @@ use uuid::Uuid;
 use crate::event::{AppEvent, emit};
 
 use super::ApprovalBroker;
+use super::compact;
 use super::model::{
     AiAuditInsert, AiConfig, AiDeltaEvent, AiDoneEvent, AiMessageDto, AiToolCallEvent,
     AiToolCallRecord, AiToolResultEvent, AiUiContext, AutonomyMode, ToolRisk,
@@ -107,6 +108,7 @@ fn classify_run_error(error: &str) -> &'static str {
 
 fn stored_to_chat(message: &AiMessageDto) -> ChatMessage {
     match message.role.as_str() {
+        "summary" => ChatMessage::system(message.content.clone()),
         "assistant" => ChatMessage {
             role: "assistant".to_owned(),
             content: message.content.clone(),
@@ -140,14 +142,52 @@ async fn execute(
 ) -> Result<(), String> {
     let client = ProviderClient::from_config(&args.config.provider, args.api_key.clone())?
         .with_session_id(args.conversation_id.clone());
-    let mut messages: Vec<ChatMessage> = runtime
+    let mut active_messages = runtime
         .store
-        .conversation_messages(&args.conversation_id)
-        .iter()
-        .map(stored_to_chat)
-        .collect();
+        .active_conversation_messages(&args.conversation_id);
+    if args.config.auto_compact {
+        let chars = compact::active_transcript_chars(&active_messages);
+        if chars > args.config.auto_compact_chars as usize {
+            match compact::compact_messages_with_client(
+                runtime,
+                &client,
+                &args.conversation_id,
+                &args.cancel,
+                &active_messages,
+            )
+            .await
+            {
+                Ok(Some((_, count))) => {
+                    tracing::info!(
+                        %count,
+                        chars,
+                        conversation_id = %args.conversation_id,
+                        "auto compacted AI conversation context"
+                    );
+                    active_messages = runtime
+                        .store
+                        .active_conversation_messages(&args.conversation_id);
+                }
+                Ok(None) => {}
+                Err(error) => {
+                    tracing::warn!(%error, "auto compaction failed; continuing with full context");
+                }
+            }
+        }
+    }
+    let mut messages: Vec<ChatMessage> = active_messages.iter().map(stored_to_chat).collect();
     let system = build_system_prompt(runtime, &args.inventory, &args.config).await;
     messages.insert(0, ChatMessage::system(system));
+    // After compaction the active tail may start with an assistant/tool message;
+    // insert a brief user turn so strict providers still start with a user message.
+    if let Some(index) = messages.iter().position(|message| message.role != "system")
+        && messages[index].role != "user"
+    {
+        messages.insert(
+            index,
+            ChatMessage::user("请基于上下文摘要与后续记录继续执行当前任务。"),
+        );
+    }
     let openai_tools = tools::openai_tools(&args.config);
     let max_steps = args.config.max_steps.clamp(1, MAX_STEPS_HARD_CAP) as usize;
 
@@ -587,6 +627,7 @@ mod tests {
         script: Vec<String>,
         sessions: Mutex<Vec<String>>,
         user_agents: Mutex<Vec<String>>,
+        max_tokens: Mutex<Vec<Option<u64>>>,
     }
 
     fn tool_call_sse(id: &str, name: &str, arguments: &str) -> String {
@@ -611,11 +652,35 @@ mod tests {
         format!("data: {chunk}\n\ndata: {finish}\n\ndata: [DONE]\n\n")
     }
 
+    fn anthropic_text_sse(text: &str) -> String {
+        let start = json!({"type":"content_block_start","index":0,"content_block":{"type":"text","text":""}});
+        let delta = json!({"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text":text}});
+        let stop = json!({"type":"message_stop"});
+        format!(
+            "event: content_block_start\ndata: {start}\n\nevent: content_block_delta\ndata: {delta}\n\nevent: message_stop\ndata: {stop}\n\n"
+        )
+    }
+
+    fn anthropic_thinking_truncated_sse(stop_reason: &str) -> String {
+        let start = json!({"type":"content_block_start","index":0,"content_block":{"type":"thinking","thinking":""}});
+        let delta = json!({"type":"content_block_delta","index":0,"delta":{"type":"thinking_delta","thinking":"需要更多推理空间"}});
+        let stop = json!({"type":"message_delta","delta":{"stop_reason":stop_reason}});
+        let end = json!({"type":"message_stop"});
+        format!(
+            "event: content_block_start\ndata: {start}\n\nevent: content_block_delta\ndata: {delta}\n\nevent: message_delta\ndata: {stop}\n\nevent: message_stop\ndata: {end}\n\n"
+        )
+    }
+
     async fn mock_handler(
         State(state): State<Arc<MockState>>,
         headers: axum::http::HeaderMap,
         Json(_body): Json<Value>,
     ) -> impl IntoResponse {
+        state
+            .max_tokens
+            .lock()
+            .unwrap_or_else(|poison| poison.into_inner())
+            .push(_body.get("max_tokens").and_then(Value::as_u64));
         {
             let session = headers
                 .get("x-opencode-session")
@@ -669,6 +734,7 @@ mod tests {
             script,
             sessions: Mutex::new(Vec::new()),
             user_agents: Mutex::new(Vec::new()),
+            max_tokens: Mutex::new(Vec::new()),
         });
         let app = Router::new()
             .route("/v1/chat/completions", post(mock_handler))
@@ -874,6 +940,53 @@ mod tests {
             done_error
                 .unwrap_or_default()
                 .contains("模型未返回任何内容")
+        );
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn anthropic_auto_raises_max_tokens_when_reasoning_truncates_output() {
+        let (base_url, dir, mock) = start_mock(vec![
+            anthropic_thinking_truncated_sse("max_tokens"),
+            anthropic_text_sse("第二次完成"),
+        ])
+        .await;
+        let (runtime, _bus) = runtime(&dir);
+        let mut args = run_args(&runtime, base_url, AutonomyMode::Confirm);
+        args.config.provider.protocol = "anthropic".to_owned();
+        let conversation_id = args.conversation_id.clone();
+        let approvals = Arc::new(ApprovalBroker::default());
+        run(&runtime, &approvals, args).await.expect("agent run");
+
+        assert_eq!(
+            mock.max_tokens.lock().expect("max_tokens").clone(),
+            vec![Some(16_384), Some(32_768)]
+        );
+        let messages = runtime.store.conversation_messages(&conversation_id);
+        assert_eq!(messages.last().expect("final").content, "第二次完成");
+        assert!(
+            messages
+                .iter()
+                .all(|message| !message.content.contains("需要更多推理空间"))
+        );
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn anthropic_explicit_max_tokens_is_not_auto_raised() {
+        let (base_url, dir, mock) =
+            start_mock(vec![anthropic_thinking_truncated_sse("max_tokens")]).await;
+        let (runtime, _bus) = runtime(&dir);
+        let mut args = run_args(&runtime, base_url, AutonomyMode::Confirm);
+        args.config.provider.protocol = "anthropic".to_owned();
+        args.config.provider.max_tokens = Some(1024);
+        let approvals = Arc::new(ApprovalBroker::default());
+        let error = run(&runtime, &approvals, args)
+            .await
+            .expect_err("explicit budget should fail without retry");
+        assert!(error.contains("finish_reason=max_tokens"), "error: {error}");
+        assert!(!error.contains("已自动尝试"), "error: {error}");
+        assert_eq!(
+            mock.max_tokens.lock().expect("max_tokens").clone(),
+            vec![Some(1024)]
         );
     }
 

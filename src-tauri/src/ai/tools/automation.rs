@@ -910,6 +910,90 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn validates_and_saves_snmp_dh_update_task_with_rollback() {
+        let yaml = r#"vars:
+  service: snmp-dh
+  install_dir: /opt/snmp-dh
+  backup_dir: /opt/snmp-dh/backup
+  package_file: /tmp/snmp-dh-update.tar.gz
+
+tasks:
+  - name: 更新前校验与备份
+    steps:
+      - assert:
+          that: "remoteFileExists('${package_file}')"
+          fail_msg: "更新包不存在: ${package_file}"
+      - run: "mkdir -p ${backup_dir} && sha256sum ${package_file} > ${backup_dir}/package.sha256"
+        become: true
+      - run: "rm -rf ${backup_dir}/snmp-dh.bak && cp -a ${install_dir} ${backup_dir}/snmp-dh.bak"
+        become: true
+
+  - name: 安装更新并加强校验
+    steps:
+      - run: "mkdir -p /tmp/snmp-dh-new && tar -xzf ${package_file} -C /tmp/snmp-dh-new"
+      - run: "test -x /tmp/snmp-dh-new/bin/snmp-dh"
+        register: binary_check
+      - run: "install -m 0755 /tmp/snmp-dh-new/bin/snmp-dh ${install_dir}/bin/snmp-dh"
+        become: true
+      - run: "systemctl restart ${service}"
+        become: true
+      - wait_for:
+          command: "systemctl is-active ${service}"
+          expect_rc: 0
+          timeout: 30
+          interval: 2
+        changed_when: "false"
+      - assert:
+          that: "true"
+          fail_msg: "snmp-dh 更新校验失败，将触发回退"
+        notify: [rollback-handler]
+    on_failure:
+      - run: "cp -a ${backup_dir}/snmp-dh.bak/. ${install_dir}/ && systemctl restart ${service}"
+        become: true
+      - wait_for:
+          command: "systemctl is-active ${service}"
+          expect_rc: 0
+          timeout: 30
+          interval: 2
+
+handlers:
+  - name: rollback-handler
+    run: "echo rollback-check"
+"#;
+        let dir = tempfile::tempdir().expect("tempdir");
+        let manager = AutomationManager::new(dir.path(), event_bus()).expect("manager");
+        let source = build_package_source(json!({
+            "taskCode": "update-snmp-dh-service",
+            "name": "更新 snmp-dh 服务（加强校验与失败回退）",
+            "version": "v1.0",
+            "description": "更新 snmp-dh 服务，加强安装前后校验并支持更新失败回退",
+            "commands": [{
+                "name": "更新 snmp-dh 服务",
+                "taskFile": "task.yaml",
+                "yaml": yaml
+            }]
+        }))
+        .expect("source");
+        ssh_automation::TaskFile::load_from_str(yaml).expect("enhanced YAML validates");
+        let (task_code, md5, version, name) = manager.task_save(source).expect("save");
+        assert_eq!(task_code, "update-snmp-dh-service");
+        assert_eq!(version, "v1.0");
+        assert_eq!(name, "更新 snmp-dh 服务（加强校验与失败回退）");
+        let list = manager.tasks_list("").await;
+        let group = list
+            .groups
+            .iter()
+            .find(|group| group.task_code == "update-snmp-dh-service")
+            .expect("saved snmp-dh task listed");
+        assert!(group.versions.iter().any(|version| version.md5 == md5));
+        let zip_path = dir.path().join("update-snmp-dh.zip");
+        manager
+            .task_export_zip(&task_code, &md5, zip_path.to_str().expect("utf8"))
+            .expect("export");
+        assert!(std::fs::metadata(&zip_path).expect("zip").len() > 0);
+    }
+
+    #[tokio::test]
     async fn saves_authored_task_to_local_library_and_exports_zip() {
         let dir = tempfile::tempdir().expect("tempdir");
         let manager = AutomationManager::new(dir.path(), event_bus()).expect("manager");

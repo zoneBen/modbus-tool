@@ -1,11 +1,13 @@
 <script setup lang="ts">
 import {
+  Archive,
   Bot,
   Bug,
   Copy,
   FileText,
   Loader2,
   MessageSquare,
+  Minimize2,
   Plus,
   ScrollText,
   Send,
@@ -131,6 +133,20 @@ async function send(): Promise<void> {
   } catch (error: unknown) {
     inputText.value = text;
     toast.error(t("ai.sendFailed"), { description: formatAiError(error) });
+  }
+}
+
+async function compactContext(): Promise<void> {
+  if (ai.activeRunId || ai.compacting) return;
+  try {
+    const result = await ai.compactActiveConversation();
+    if (result.compacted) {
+      toast.success(t("ai.compactSuccess", { count: result.compactedMessages }));
+    } else {
+      toast.info(t("ai.compactTooShort"));
+    }
+  } catch (error: unknown) {
+    toast.error(t("ai.compactFailed"), { description: formatAiError(error) });
   }
 }
 
@@ -335,7 +351,19 @@ onMounted(() => {
                 <template v-for="message in ai.messages" :key="message.id">
                   <div v-if="isVisibleMessage(message)" class="flex">
                     <div
-                      v-if="message.role === 'user'"
+                      v-if="message.role === 'summary'"
+                      class="w-full max-w-[94%] rounded-xl border border-signal/25 bg-signal/5 px-3.5 py-2.5"
+                    >
+                      <p
+                        class="mb-1.5 flex items-center gap-1.5 text-[10.5px] font-medium uppercase tracking-wide text-signal"
+                      >
+                        <Archive class="size-3" />
+                        {{ t("ai.summaryLabel") }}
+                      </p>
+                      <MarkdownView :source="message.content" />
+                    </div>
+                    <div
+                      v-else-if="message.role === 'user'"
                       class="ml-auto max-w-[86%] whitespace-pre-wrap break-words rounded-2xl rounded-br-md border border-signal/20 bg-signal/10 px-3.5 py-2 text-[12.5px] leading-relaxed text-foreground"
                     >
                       {{ message.content }}
@@ -428,6 +456,19 @@ onMounted(() => {
             </div>
 
             <div class="shrink-0 border-t border-hairline bg-overlay-1 px-4 py-3">
+              <div class="mx-auto mb-1.5 flex w-full max-w-[860px] items-center justify-end">
+                <Button
+                  v-if="ai.activeConversationId && !aiDisabled"
+                  variant="ghost"
+                  size="sm"
+                  class="h-6 gap-1 px-1.5 text-[10.5px] text-muted-foreground"
+                  :disabled="Boolean(ai.activeRunId) || ai.compacting"
+                  @click="compactContext"
+                >
+                  <Minimize2 class="size-3" />
+                  {{ ai.compacting ? t("ai.compacting") : t("ai.compactContext") }}
+                </Button>
+              </div>
               <div class="mx-auto flex w-full max-w-[860px] items-end gap-2">
                 <textarea
                   v-model="inputText"

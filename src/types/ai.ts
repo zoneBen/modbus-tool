@@ -30,6 +30,8 @@ export interface AiConfig {
   maxSteps: number;
   skillsFromCwd: boolean;
   skillsDir: string;
+  autoCompact: boolean;
+  autoCompactChars: number;
 }
 
 export interface AiConfigView {
@@ -166,6 +168,12 @@ export interface AiAuditRecord {
   createdAtMs: number;
 }
 
+export interface AiCompactResult {
+  compacted: boolean;
+  compactedMessages: number;
+  conversation: AiConversationDetail;
+}
+
 export interface AiDiagnosticRecord {
   id: number;
   runId: string;
@@ -254,6 +262,8 @@ export const DEFAULT_AI_CONFIG: AiConfig = {
   maxSteps: 12,
   skillsFromCwd: true,
   skillsDir: "",
+  autoCompact: true,
+  autoCompactChars: 200_000,
 };
 
 export const AI_PROVIDER_PRESETS: ReadonlyArray<{

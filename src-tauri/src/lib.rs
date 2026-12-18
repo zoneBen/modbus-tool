@@ -369,6 +369,7 @@ pub fn run() {
             ai::ai_conversations_list,
             ai::ai_conversation_get,
             ai::ai_conversation_delete,
+            ai::ai_conversation_compact,
             ai::ai_audit_list,
             ai::ai_reports_list,
             ai::ai_report_get,

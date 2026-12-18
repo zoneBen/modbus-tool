@@ -3807,6 +3807,8 @@ connected
     maxSteps: 12,
     skillsFromCwd: true,
     skillsDir: "",
+    autoCompact: true,
+    autoCompactChars: 200_000,
   };
   let demoAiSequence = 0;
 
@@ -4007,6 +4009,14 @@ connected
     demoAiConversations.delete(id);
   }
 
+  async function aiConversationCompact(id: string) {
+    return {
+      compacted: false,
+      compactedMessages: 0,
+      conversation: await aiConversationGet(id),
+    };
+  }
+
   async function aiAuditList(limit?: number): Promise<AiAuditRecord[]> {
     return clone(demoAiAudit.slice(0, limit ?? 200));
   }
@@ -4181,6 +4191,7 @@ connected
     aiConversationsList,
     aiConversationGet,
     aiConversationDelete,
+    aiConversationCompact,
     aiAuditList,
     aiReportsList,
     aiReportGet,

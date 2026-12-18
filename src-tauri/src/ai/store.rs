@@ -51,6 +51,7 @@ impl AiStore {
                     tool_calls_json TEXT,
                     tool_call_id TEXT,
                     name TEXT,
+                    active INTEGER NOT NULL DEFAULT 1,
                     created_at_ms INTEGER NOT NULL
                 );
                 CREATE INDEX IF NOT EXISTS idx_ai_messages_conv
@@ -102,6 +103,27 @@ impl AiStore {
                 "#,
             )
             .map_err(|error| format!("初始化 AI 数据库失败: {error}"))?;
+        // Migrate databases created before context compaction introduced the
+        // `active` flag on messages.
+        let has_active = {
+            let mut statement = connection
+                .prepare("PRAGMA table_info(ai_messages)")
+                .map_err(|error| format!("检查 AI 数据库结构失败: {error}"))?;
+            let columns = statement
+                .query_map([], |row| row.get::<_, String>(1))
+                .map_err(|error| format!("检查 AI 数据库结构失败: {error}"))?
+                .filter_map(Result::ok)
+                .collect::<Vec<_>>();
+            columns.iter().any(|column| column == "active")
+        };
+        if !has_active {
+            connection
+                .execute(
+                    "ALTER TABLE ai_messages ADD COLUMN active INTEGER NOT NULL DEFAULT 1",
+                    [],
+                )
+                .map_err(|error| format!("升级 AI 数据库失败: {error}"))?;
+        }
         Ok(Self {
             connection: Mutex::new(connection),
         })
@@ -212,12 +234,16 @@ impl AiStore {
         })
     }
 
-    pub fn conversation_messages(&self, conversation_id: &str) -> Vec<AiMessageDto> {
+    fn query_messages(&self, conversation_id: &str, active_only: bool) -> Vec<AiMessageDto> {
         let connection = self.lock();
-        let Ok(mut statement) = connection.prepare(
+        let sql = if active_only {
             "SELECT id, conversation_id, role, content, tool_calls_json, tool_call_id, name, created_at_ms \
-             FROM ai_messages WHERE conversation_id = ?1 ORDER BY created_at_ms ASC, rowid ASC",
-        ) else {
+             FROM ai_messages WHERE conversation_id = ?1 AND active = 1 ORDER BY created_at_ms ASC, rowid ASC"
+        } else {
+            "SELECT id, conversation_id, role, content, tool_calls_json, tool_call_id, name, created_at_ms \
+             FROM ai_messages WHERE conversation_id = ?1 ORDER BY created_at_ms ASC, rowid ASC"
+        };
+        let Ok(mut statement) = connection.prepare(sql) else {
             return Vec::new();
         };
         let rows = statement
@@ -225,6 +251,67 @@ impl AiStore {
             .ok();
         rows.map(|iter| iter.flatten().collect())
             .unwrap_or_default()
+    }
+
+    /// All messages of a conversation, including compacted history (UI view).
+    pub fn conversation_messages(&self, conversation_id: &str) -> Vec<AiMessageDto> {
+        self.query_messages(conversation_id, false)
+    }
+
+    /// Messages currently active in the model context.
+    pub fn active_conversation_messages(&self, conversation_id: &str) -> Vec<AiMessageDto> {
+        self.query_messages(conversation_id, true)
+    }
+
+    /// Mark older messages inactive and insert a summary message carrying their
+    /// essential content in the model context.
+    pub fn compact_conversation_messages(
+        &self,
+        conversation_id: &str,
+        compacted_ids: &[String],
+        summary: &str,
+        summary_timestamp_ms: i64,
+    ) -> Result<AiMessageDto, String> {
+        let mut connection = self.lock();
+        let transaction = connection
+            .transaction()
+            .map_err(|error| format!("开始压缩事务失败: {error}"))?;
+        for id in compacted_ids {
+            transaction
+                .execute(
+                    "UPDATE ai_messages SET active = 0 WHERE id = ?1 AND conversation_id = ?2",
+                    params![id, conversation_id],
+                )
+                .map_err(|error| format!("标记已压缩消息失败: {error}"))?;
+        }
+        let id = Uuid::new_v4().to_string();
+        transaction
+            .execute(
+                "INSERT INTO ai_messages \
+                 (id, conversation_id, role, content, tool_calls_json, tool_call_id, name, active, created_at_ms) \
+                 VALUES (?1, ?2, 'summary', ?3, NULL, NULL, NULL, 1, ?4)",
+                params![id, conversation_id, summary, summary_timestamp_ms],
+            )
+            .map_err(|error| format!("保存上下文摘要失败: {error}"))?;
+        transaction
+            .execute(
+                "UPDATE ai_conversations SET updated_at_ms = ?2 WHERE id = ?1",
+                params![conversation_id, now_ms()],
+            )
+            .map_err(|error| format!("更新会话时间失败: {error}"))?;
+        transaction
+            .commit()
+            .map_err(|error| format!("提交压缩事务失败: {error}"))?;
+        Ok(AiMessageDto {
+            id,
+            conversation_id: conversation_id.to_owned(),
+            role: "summary".to_owned(),
+            content: summary.to_owned(),
+            tool_calls: Vec::new(),
+            tool_call_id: None,
+            name: None,
+            created_at_ms: summary_timestamp_ms,
+        })
     }
 
     pub fn list_conversations(&self) -> Vec<AiConversationSummary> {
@@ -647,6 +734,40 @@ mod tests {
         assert_eq!(fetched.root_cause, "ntpd 未运行");
         assert_eq!(fetched.related_history_ids, vec!["run-1"]);
         assert!(store.list_reports(Some("不存在")).is_empty());
+    }
+
+    #[test]
+    fn compacts_older_messages_into_active_summary() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let store = AiStore::open(dir.path()).expect("store");
+        let conversation = store.create_conversation("compress").expect("conv");
+        for index in 0..6 {
+            store
+                .append_message(
+                    &conversation,
+                    if index % 2 == 0 { "user" } else { "assistant" },
+                    &format!("message-{index}"),
+                    None,
+                    None,
+                    None,
+                )
+                .expect("message");
+        }
+        let active = store.active_conversation_messages(&conversation);
+        assert_eq!(active.len(), 6);
+        let compacted_ids: Vec<String> = active[..3].iter().map(|m| m.id.clone()).collect();
+        let timestamp = active[3].created_at_ms.saturating_sub(1);
+        let summary = store
+            .compact_conversation_messages(&conversation, &compacted_ids, "摘要内容", timestamp)
+            .expect("compact");
+        assert_eq!(summary.role, "summary");
+        let active_after = store.active_conversation_messages(&conversation);
+        assert_eq!(active_after.len(), 4);
+        assert_eq!(active_after[0].role, "summary");
+        assert_eq!(active_after[0].content, "摘要内容");
+        assert_eq!(active_after[1].content, "message-3");
+        let all = store.conversation_messages(&conversation);
+        assert_eq!(all.len(), 7);
     }
 
     #[test]

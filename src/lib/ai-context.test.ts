@@ -106,6 +106,8 @@ describe("normalizeAiConfig", () => {
     expect(normalized.maxSteps).toBe(DEFAULT_AI_CONFIG.maxSteps);
     expect(normalized.skillsFromCwd).toBe(true);
     expect(normalized.skillsDir).toBe("");
+    expect(normalized.autoCompact).toBe(true);
+    expect(normalized.autoCompactChars).toBe(200000);
   });
 
   it("keeps anthropic protocol when configured", () => {

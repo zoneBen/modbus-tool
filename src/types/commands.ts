@@ -2,6 +2,7 @@ import type {
   AiAuditRecord,
   AiChatRequest,
   AiChatStart,
+  AiCompactResult,
   AiConfig,
   AiConfigView,
   AiConversationDetail,
@@ -371,6 +372,7 @@ export interface IpcApi {
   aiConversationsList(): Promise<AiConversationSummary[]>;
   aiConversationGet(id: string): Promise<AiConversationDetail>;
   aiConversationDelete(id: string): Promise<void>;
+  aiConversationCompact(id: string): Promise<AiCompactResult>;
   aiAuditList(limit?: number): Promise<AiAuditRecord[]>;
   aiReportsList(query?: string): Promise<AiReportSummary[]>;
   aiReportGet(id: string): Promise<AiReportDetail>;

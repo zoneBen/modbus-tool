@@ -37,6 +37,11 @@ export function normalizeAiConfig(input: Partial<AiConfig> | null | undefined): 
     skillsFromCwd:
       typeof input?.skillsFromCwd === "boolean" ? input.skillsFromCwd : base.skillsFromCwd,
     skillsDir: typeof input?.skillsDir === "string" ? input.skillsDir : base.skillsDir,
+    autoCompact: typeof input?.autoCompact === "boolean" ? input.autoCompact : base.autoCompact,
+    autoCompactChars:
+      typeof input?.autoCompactChars === "number" && Number.isFinite(input.autoCompactChars)
+        ? Math.min(2_000_000, Math.max(10_000, Math.round(input.autoCompactChars)))
+        : base.autoCompactChars,
   };
 }
 
