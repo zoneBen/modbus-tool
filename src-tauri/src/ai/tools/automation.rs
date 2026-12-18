@@ -90,7 +90,7 @@ pub fn definitions() -> Vec<ToolDef> {
         },
         ToolDef {
             name: "automation_task_save",
-            description: "Create or update an authored automation task package in the local task library (requires confirmation). Call automation_task_skill first and follow its exact YAML schema. Provide task metadata and one or more commands; each command references a YAML file (taskFile) and its script content (yaml). After saving the task appears in the app's 任务自动化 → 任务库 list and can be run, edited or exported as zip. YAML format: top-level `tasks:` list; each task has `name`, `steps` (or `run` / `condition` + `then`/`else`), and steps support run, become, if/then/else, upload, download, template, lineinfile, wait_for, kill_process, set_fact, assert, loop, retries, until, changed_when, failed_when, notify. Set `become: true` on a task or step to auto-elevate via sudo using saved credentials. Use `${param_code}` for command params. Example YAML:\ntasks:\n  - name: Install nginx\n    steps:\n      - run: apt-get update\n        become: true\n      - run: apt-get install -y nginx\n        become: true\n      - run: systemctl enable --now nginx\n        become: true",
+            description: "Create or update an authored automation task package in the local task library (requires confirmation). Call automation_task_skill first and follow its exact YAML schema. Provide task metadata and one or more commands; each command references a YAML file (taskFile) and its script content (yaml). The result returns packageDir/bundleDir: the absolute automation task package directory. Download any offline files (installers, archives, binaries) into packageDir with network_download_file so they are preserved across saves and included when the task zip is exported. In YAML reference package files with `${.bundle_dir}<filename>` (e.g. `upload: { src: \"${.bundle_dir}installer.msi\", dst: \"/tmp/installer.msi\" }`); the leading dot is mandatory, `${bundle_dir}` is invalid. Use `${.param_code}` for command params (leading dot required). YAML format: top-level `tasks:` list; each task has `name`, `steps` (or `run` / `condition` + `then`/`else`), and steps support run, become, if/then/else, upload, download, template, lineinfile, wait_for, kill_process, set_fact, assert, loop, retries, until, changed_when, failed_when, notify. Set `become: true` on a task or step to auto-elevate via sudo using saved credentials. Example YAML:\ntasks:\n  - name: Install nginx\n    steps:\n      - run: apt-get update\n        become: true\n      - run: apt-get install -y nginx\n        become: true\n      - run: systemctl enable --now nginx\n        become: true",
             feature: ToolFeature::Automation,
             risk: ToolRisk::Write,
             schema: || {
@@ -122,7 +122,7 @@ pub fn definitions() -> Vec<ToolDef> {
                                             "type": "object",
                                             "properties": {
                                                 "name": { "type": "string" },
-                                                "code": { "type": "string", "description": "Identifier used in YAML as ${code}" },
+                                                "code": { "type": "string", "description": "Identifier used in YAML templates as ${.code} (leading dot required)" },
                                                 "type": { "type": "string", "enum": ["string", "number", "boolean", "enum", "file"], "default": "string" },
                                                 "enumValues": { "type": "string", "description": "Comma separated options when type=enum" },
                                                 "default": {},
@@ -141,7 +141,7 @@ pub fn definitions() -> Vec<ToolDef> {
                         "files": {
                             "type": "object",
                             "additionalProperties": { "type": "string" },
-                            "description": "Optional extra package files (relative filename -> text content)"
+                            "description": "Optional extra small text package files (relative filename -> text content). For binary or large offline files, save the task first, then download them into the returned packageDir using network_download_file."
                         }
                     },
                     "required": ["taskCode", "name", "commands"]
@@ -274,7 +274,16 @@ pub async fn dispatch(
                 Err(error) => return Some(Err(error)),
             };
             match runtime.automation.task_load_source(&task_code, &md5) {
-                Ok(source) => to_value(&source),
+                Ok(source) => {
+                    let package_dir = runtime.automation.task_package_dir(&task_code, &md5);
+                    to_value(&source).map(|mut value| {
+                        if let Value::Object(map) = &mut value {
+                            map.insert("packageDir".to_owned(), json!(package_dir));
+                            map.insert("bundleDir".to_owned(), json!(package_dir));
+                        }
+                        value
+                    })
+                }
                 Err(error) => Err(error_message(error)),
             }
         }
@@ -286,6 +295,9 @@ pub async fn dispatch(
                 Ok(value) => value,
                 Err(error) => return Some(Err(error)),
             };
+            if let Some(hint) = missing_dot_template_hint(&yaml, &[]) {
+                return Some(Err(hint));
+            }
             match runtime.automation.task_validate(&yaml) {
                 Ok(()) => Ok(json!({ "valid": true })),
                 Err(error) => Err(format!(
@@ -822,8 +834,59 @@ fn build_package_source(args: Value) -> Result<PackageSourceDto, String> {
     })
 }
 
+const BUILTIN_TEMPLATE_VARS: [&str; 14] = [
+    "bundle_dir",
+    "app_root",
+    "backup_root",
+    "task_code",
+    "task_md5",
+    "command",
+    "run_id",
+    "project_id",
+    "project_name",
+    "project_soft",
+    "project_os",
+    "project_arch",
+    "script",
+    "ssh_ip",
+];
+
+fn missing_dot_template_hint(yaml: &str, extra_names: &[String]) -> Option<String> {
+    for name in BUILTIN_TEMPLATE_VARS
+        .iter()
+        .map(|name| (*name).to_owned())
+        .chain(extra_names.iter().cloned())
+    {
+        let wrong = format!("${{{name}}}");
+        if yaml.contains(&wrong) {
+            let right = format!("${{.{name}}}");
+            return Some(format!(
+                "YAML 模板中的变量 {wrong} 缺少前导点，请写成 {right}（模板变量必须带前导点，如 ${{.bundle_dir}}、${{.param_code}}；表达式 condition/if/assert/until 中才不加 ${{}} 和点）"
+            ));
+        }
+    }
+    None
+}
+
+fn validate_template_dots(source: &PackageSourceDto) -> Result<(), String> {
+    for command in &source.commands {
+        let codes: Vec<String> = command
+            .params
+            .iter()
+            .map(|param| param.code.clone())
+            .collect();
+        if let Some(yaml) = source.files.get(&command.task_file)
+            && let Some(hint) = missing_dot_template_hint(yaml, &codes)
+        {
+            return Err(format!("{}：{hint}", command.task_file));
+        }
+    }
+    Ok(())
+}
+
 async fn automation_task_save_tool(runtime: &AiRuntime, args: Value) -> Result<Value, String> {
     let source = build_package_source(args)?;
+    validate_template_dots(&source)?;
     match runtime.automation.task_save(source) {
         Ok((task_code, md5, version, name)) => {
             emit(
@@ -835,14 +898,17 @@ async fn automation_task_save_tool(runtime: &AiRuntime, args: Value) -> Result<V
                     name: name.clone(),
                 }),
             );
+            let package_dir = runtime.automation.task_package_dir(&task_code, &md5);
             Ok(json!({
                 "saved": true,
                 "taskCode": task_code,
                 "md5": md5,
                 "version": version,
                 "name": name,
+                "packageDir": package_dir,
+                "bundleDir": package_dir,
                 "exportable": true,
-                "hint": "任务已保存到本地任务库，可在「任务自动化 → 任务库」列表查看、运行、编辑或导出 zip。",
+                "hint": "任务已保存到本地任务库，可在「任务自动化 → 任务库」列表查看、运行、编辑或导出 zip。离线文件（安装包、压缩包等）请使用 network_download_file 下载到 packageDir 内（保持文件名）；再次保存或升级版本会自动保留这些文件并随 zip 一起导出。YAML 中引用包内文件请使用 ${.bundle_dir}<文件名>（如 upload.src: \"${.bundle_dir}installer.msi\"），注意前导点不能省略；也可直接写相对路径 ./<文件名>。",
             }))
         }
         Err(error) => Err(format!(
@@ -868,7 +934,7 @@ mod tests {
             "commands": [{
                 "name": "安装并启动",
                 "taskFile": "task.yaml",
-                "yaml": "tasks:\n  - name: install\n    steps:\n      - run: echo ${pkg}\n        become: true\n",
+                "yaml": "tasks:\n  - name: install\n    steps:\n      - run: echo ${.pkg}\n        become: true\n",
                 "params": [{
                     "code": "pkg",
                     "name": "软件包",
@@ -894,6 +960,19 @@ mod tests {
             Some("extra file")
         );
         ssh_automation::TaskFile::load_from_str(&source.files["task.yaml"]).expect("valid yaml");
+    }
+
+    #[test]
+    fn detects_missing_leading_dot_in_templates() {
+        let hint = missing_dot_template_hint("src: ${bundle_dir}task.sh", &[])
+            .expect("bare builtin should be rejected");
+        assert!(hint.contains("${.bundle_dir}"));
+        assert!(missing_dot_template_hint("src: ${.bundle_dir}task.sh", &[]).is_none());
+        assert!(missing_dot_template_hint("run: echo ${.pkg}", &["pkg".to_owned()]).is_none());
+        let param_hint = missing_dot_template_hint("run: echo ${pkg}", &["pkg".to_owned()])
+            .expect("bare param should be rejected");
+        assert!(param_hint.contains("${.pkg}"));
+        assert!(missing_dot_template_hint("run: echo ${upper .x}", &[]).is_none());
     }
 
     #[test]
@@ -1028,10 +1107,31 @@ handlers:
         assert_eq!(saved.status, "local_only");
         assert_eq!(saved.name, "安装并启动 Nginx");
 
+        let package_dir = manager.task_package_dir(&task_code, &md5);
+        assert!(
+            std::path::Path::new(&package_dir)
+                .join("package.json")
+                .exists()
+        );
+        std::fs::write(
+            std::path::Path::new(&package_dir).join("offline.bin"),
+            b"offline",
+        )
+        .expect("write offline file");
+
         let zip_path = dir.path().join("install-nginx.zip");
         manager
             .task_export_zip(&task_code, &md5, zip_path.to_str().expect("zip path utf8"))
             .expect("export zip");
         assert!(std::fs::metadata(&zip_path).expect("zip metadata").len() > 0);
+        let archived = zip::ZipArchive::new(std::fs::File::open(&zip_path).expect("open zip"))
+            .expect("read zip");
+        let names: Vec<String> = archived
+            .file_names()
+            .filter_map(Result::ok)
+            .map(|name| name.to_string())
+            .collect();
+        assert!(names.iter().any(|name| name == "offline.bin"));
+        assert!(names.iter().any(|name| name == "task.yaml"));
     }
 }

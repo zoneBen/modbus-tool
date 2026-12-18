@@ -215,6 +215,13 @@ impl AutomationManager {
         package::read_package_source(&dir)
     }
 
+    pub fn task_package_dir(&self, task_code: &str, md5: &str) -> String {
+        self.paths
+            .task_version_dir(task_code, md5)
+            .to_string_lossy()
+            .to_string()
+    }
+
     pub fn task_save(
         &self,
         source: PackageSourceDto,
@@ -422,7 +429,8 @@ impl AutomationManager {
                 .replace('\\', "/")
                 .trim_end_matches('/')
         );
-        overrides.insert("app_root".into(), app_root);
+        overrides.insert("app_root".into(), app_root.clone());
+        overrides.insert("bundle_dir".into(), app_root);
         let backup_root = format!(
             "{}/",
             backup_dir
@@ -795,11 +803,15 @@ mod tests {
       - upload:
           src: "${.app_root}task.yaml"
           dst: "/tmp/task.yaml"
+      - upload:
+          src: "${.bundle_dir}notes.txt"
+          dst: "/tmp/notes.txt"
       - assert:
           that: 'greeting == "hello"'
 "#
             .to_owned(),
         );
+        files.insert("notes.txt".to_owned(), "bundle note".to_owned());
         PackageSourceDto {
             info: PackageInfoDto {
                 id: "demo-task".to_owned(),
@@ -959,6 +971,13 @@ mod tests {
             "app_root must end with a separator: {}",
             history.output_log
         );
+        assert!(
+            history
+                .output_log
+                .contains(&format!("{}/notes.txt", saved.1)),
+            "bundle_dir alias must resolve to package dir with a separator: {}",
+            history.output_log
+        );
         let log_dir = dir
             .path()
             .join("automation")
@@ -974,7 +993,7 @@ mod tests {
         let audit = manager
             .host_audit_list(Some(&info.run_id), None, None)
             .expect("audit");
-        assert_eq!(audit.len(), 4, "four steps should be audited: {audit:?}");
+        assert_eq!(audit.len(), 5, "five steps should be audited: {audit:?}");
         assert!(
             audit
                 .iter()

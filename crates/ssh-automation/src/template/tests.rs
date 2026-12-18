@@ -523,3 +523,13 @@ fn delimiters_are_configurable() {
         "hello world"
     );
 }
+
+#[test]
+fn missing_leading_dot_hints_variable_syntax() {
+    let error = render_template("x ${bundle_dir}", &data(&[]), false, "", "")
+        .expect_err("bare identifier is not a function");
+    let text = error.to_string();
+    assert!(text.contains("not defined"), "error was {text}");
+    assert!(text.contains("\".bundle_dir\""), "error was {text}");
+    assert!(text.contains("${.bundle_dir}"), "error was {text}");
+}

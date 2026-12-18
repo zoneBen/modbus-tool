@@ -7,9 +7,11 @@
 
 1. 需要参考现有任务时，先调用 `automation_tasks_list` 查看 `taskCode/md5`，再按需调用 `automation_task_source` 查看已有任务包。
 2. 按本文写 YAML 脚本。可先用 `automation_task_validate`（参数 `yaml` 只包含任务 YAML，不是整个任务包）校验单个脚本；一次校验通过后再保存。
-3. 调用 `automation_task_save` 保存任务包（元数据 + `commands[].taskFile` + `commands[].yaml` + 可选 `params`）。
-4. 保存成功后会出现在「任务自动化 → 任务库」列表，可运行、编辑或导出 zip。编辑已有本地任务时传入 `baseTaskCode` / `baseMd5`。
-5. 需要 root 权限的步骤在 YAML 中设置 `become: true`，引擎会自动用主机已保存的登录密码执行 sudo 提权，不要手写 `sudo` 前缀或索要密码。
+3. 调用 `automation_task_save` 保存任务包（元数据 + `commands[].taskFile` + `commands[].yaml` + 可选 `params`）。返回 JSON 中包含 `packageDir` / `bundleDir`（自动化任务包在本机的工作目录绝对路径）。
+4. 需要离线文件（安装包、压缩包、二进制等）时：先保存任务取得 `packageDir`，再用 `network_download_file` 把文件下载到 `packageDir` 内（`path` 使用返回的绝对路径，如 `<packageDir>/installer.msi`）。这些文件会自动保留在任务包目录中，重新保存或升级版本不会丢失，导出 zip 时会一并包含。
+5. 保存成功后任务会出现在「任务自动化 → 任务库」列表，可运行、编辑或导出 zip。编辑已有本地任务时传入 `baseTaskCode` / `baseMd5`。
+6. YAML 中引用任务包内的本地文件：`upload.src` / `template.src` 写 `${.bundle_dir}<文件名>`（如 `${.bundle_dir}installer.msi`）；`download.dst` 若要存入任务包目录也写 `${.bundle_dir}<文件名>`。**模板变量必须带前导点**（`${.bundle_dir}`、`${.app_root}`、`${.param_code}`），写成 `${bundle_dir}` 会报错。
+7. 需要 root 权限的步骤在 YAML 中设置 `become: true`，引擎会自动用主机已保存的登录密码执行 sudo 提权，不要手写 `sudo` 前缀或索要密码。
 
 <!-- section: package -->
 ## 二、任务包结构（automation_task_save 参数）
@@ -23,9 +25,16 @@
   - `taskFile`：包内 YAML 文件名，必须以 `.yaml` 或 `.yml` 结尾，如 `task.yaml`；
   - `description`（可选）；
   - `yaml`（必填）：该脚本的完整 YAML 文本；
-  - `params`（可选）：命令参数数组，每项 `{ name, code, type, enumValues, default, required, description, min, max }`。`code` 必须是合法标识符（字母/下划线开头，仅字母、数字、下划线），在 YAML 中用 `${code}` 引用；`type` 可为 `string | number | boolean | enum | file`；`enum` 类型用 `enumValues` 提供逗号分隔选项。
-- `files`（可选）：`{ "相对文件名": "文本内容" }`，用于附加额外包内文件；不能与 `commands[].taskFile` 重名。
-- 编辑已有本地任务：带 `baseTaskCode` 与 `baseMd5`，新版本号会保留旧包中额外附件并清理同任务旧 AI 版本。
+  - `params`（可选）：命令参数数组，每项 `{ name, code, type, enumValues, default, required, description, min, max }`。`code` 必须是合法标识符（字母/下划线开头，仅字母、数字、下划线），在 YAML 模板中用 `${.code}` 引用（带前导点，如 `${.pkg}`）；`type` 可为 `string | number | boolean | enum | file`；`enum` 类型用 `enumValues` 提供逗号分隔选项。
+- `files`（可选）：`{ "相对文件名": "文本内容" }`，用于附加额外的小型文本文件；不能与 `commands[].taskFile` 重名。二进制/大文件不要放进 `files`。
+- 编辑已有本地任务：带 `baseTaskCode` 与 `baseMd5`，新版本号会保留旧包中额外附件（含已下载到 `packageDir` 的离线文件）并清理同任务旧 AI 版本。
+
+### 任务包工作目录与离线文件（重要）
+
+- `automation_task_save` 返回 `packageDir`（同义字段 `bundleDir`），即当前任务包在本机的实际目录；后续步骤直接用这个返回的绝对路径。
+- 离线文件（安装包、压缩包、二进制等）：先保存任务拿到 `packageDir`，调用 `network_download_file(url, path)` 将文件下载到 `packageDir` 下（保持文件名）。`files` 只适合文本；直接写入 `packageDir` 的附加文件在同 `taskCode` 重新保存或版本升级时会被保留，并在导出 zip 时递归打包。
+- YAML 引用包内文件：`upload.src` / `template.src` 使用 `${.bundle_dir}<文件名>`（别名 `${.app_root}<文件名>`，两者都指向任务包目录并以 `/` 结尾，如 `${.bundle_dir}installer.msi`）；相对路径 `./<文件名>` 也会按任务包目录解析，但推荐显式写 `${.bundle_dir}`。`download.dst` 若要保存到任务包目录可写 `${.bundle_dir}<文件名>`；否则相对路径默认写入运行备份目录。
+- 注意：`run` 步骤在远端主机执行，本地任务包路径不会自动出现在远端；需要先把 `${.bundle_dir}<文件名>` 通过 `upload` 传到远端，再在 `run` 中操作远端路径。
 
 示例参数（只展示结构，`yaml` 中不要写 `\n` 转义外的非法控制字符）：
 
@@ -93,7 +102,7 @@ tasks:
       - run: "apt-get update"
         become: true
         timeout: 300
-      - run: "DEBIAN_FRONTEND=noninteractive apt-get install -y ${pkg}"
+      - run: "DEBIAN_FRONTEND=noninteractive apt-get install -y ${.pkg}"
         become: true
         timeout: 600
         retries: 2
@@ -111,7 +120,7 @@ tasks:
           content: |
             server {
               listen 80;
-              server_name ${server_name};
+              server_name ${.server_name};
             }
           dst: /etc/nginx/conf.d/app.conf
           mode: "0644"
@@ -174,8 +183,9 @@ tasks:
 
 ### 模板渲染（`run`、`template`、`set_fact` 值、路径/命令参数等）
 - 默认分隔符 `${...}`；顶层 `delims: go` 时用 `{{...}}`；`$${` 转义为字面 `${`。`raw: true` 关闭 `run` 的渲染。
-- 变量引用：`${var}`、`${.SSH内置变量}`、`${.registerName}`。
-- 内置主机变量（模板中加点）：`.ssh_ip`、`.ssh_port`、`.ssh_user`、`.host_code`、`.hostname`、`.os_family`、`.os_version`、`.arch`、`.kernel`、`.uptime`、`.timezone`、`.cpu_usage`、`.disk_total_gb`、`.disk_used_gb`、`.disk_percent`、`.disk_total`、`.disk_used`、`.mem_total_gb`、`.mem_used_gb`、`.mem_percent`、`.mem_total`、`.mem_used`、`.dry_run`、`.verbose`、`.script`。
+- **模板变量必须带前导点**：任务变量/命令参数/`vars`/`set_fact`/`register`/SSH 内置变量都写成 `${.名字}`，例如 `${.pkg}`、`${.env}`、`${.out}`、`${.ssh_ip}`。省略点写成 `${pkg}` 会被解析为未定义函数并报错。
+- 内置主机变量（模板中必须带点）：`.ssh_ip`、`.ssh_port`、`.ssh_user`、`.host_code`、`.hostname`、`.os_family`、`.os_version`、`.arch`、`.kernel`、`.uptime`、`.timezone`、`.cpu_usage`、`.disk_total_gb`、`.disk_used_gb`、`.disk_percent`、`.disk_total`、`.disk_used`、`.mem_total_gb`、`.mem_used_gb`、`.mem_percent`、`.mem_total`、`.mem_used`、`.dry_run`、`.verbose`、`.script`。
+- 任务包与运行内置变量（模板中必须带点）：`.bundle_dir` / `.app_root`（当前任务包工作目录，末尾带 `/`，如 `${.bundle_dir}installer.msi`）、`.backup_root`（运行备份目录，末尾带 `/`）、`.task_code`、`.task_md5`、`.command`、`.run_id`、`.project_id`、`.project_name`、`.project_soft`、`.project_os`、`.project_arch`。
 - 时间/唯一值：`.year`、`.month`、`.day`、`.hour`、`.minute`、`.second`、`.weekday`、`.UUID`。
 - 循环项：默认 `${.item}`（或 `.loop_var` 指定的名字）。
 - 常用模板函数：`printf`、`print`、`println`、`len`、`index`、`eq/ne/lt/le/gt/ge`、`and/or/not`、`upper/lower/title/trim`、`contains`、`split`、`join`、`shellquote`、`first/last/lines`、`basename/dirname`、`int/float/string/bool`、`add/sub/mul/div`、`default`、`empty`、`now`、`repeat`、`timestamp`、`timestamp_add`、`datetime`、`uuid`。
@@ -235,4 +245,7 @@ tasks:
 - `set_fact` 必须是键值映射，键不能与内置变量重名；`vars` 中的键不能写空值。
 - YAML 中表达式含特殊字符时用引号包裹（如 `condition: "mem_percent > 80"`、`changed_when: 'result contains "ok"'`）。
 - `become: true` 已自动 sudo 提权，不要再写 `sudo` 开头，也不要在命令里索要密码。
+- **模板变量必须带前导点**：`${.bundle_dir}`、`${.app_root}`、`${.pkg}`、`${.env}`、`${.out}` 均不能省略点；写成 `${bundle_dir}` / `${pkg}` 会报 `function "..." not defined`。表达式（`condition`、`if`、`assert`、`until`、`changed_when`、`failed_when`、`loop`）既不加 `${}` 也不加点，如 `env == 'dev'`、`disk_percent > 90`，不要把两种语法混用。
+- 离线文件：先 `automation_task_save` 取得 `packageDir`，再用 `network_download_file` 下载到该目录，导出 zip 会包含；不要在 `files` 中塞二进制/超大文件。`upload.src`/`template.src` 引用包内文件写 `${.bundle_dir}<文件名>`，不要把 `${.bundle_dir}` 写进远端 `run` 命令直接访问本地路径。
+- 命令参数在模板中写 `${.param_code}`，不要写 `${param_code}`；内置任务包路径写 `${.bundle_dir}`，不要写 `${bundle_dir}`。
 - 校验失败时根据错误提示只修改对应字段，不要盲目重写整份任务或重复多次无效校验。

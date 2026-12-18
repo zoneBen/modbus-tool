@@ -40,6 +40,7 @@ const FEATURE_KEYS: Record<string, string> = {
   mqtt: "settingsPage.ai.caps.mqtt",
   automation: "settingsPage.ai.caps.automation",
   fileserver: "settingsPage.ai.caps.fileserver",
+  localFiles: "settingsPage.ai.caps.localFiles",
 };
 
 const featureLabel = computed(() => {

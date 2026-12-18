@@ -503,6 +503,37 @@ onMounted(() => {
                   </div>
                 </template>
 
+                <template v-if="ai.activeRunId">
+                  <ToolCallCard
+                    v-for="call in ai.liveToolCalls"
+                    :key="call.callId"
+                    class="w-full max-w-[92%]"
+                    :name="call.name"
+                    :status="liveStatus(call)"
+                    :feature="call.feature"
+                    :risk="call.risk"
+                    :sensitive="call.sensitive"
+                    :arguments="call.arguments"
+                    :output="call.result?.output ?? ''"
+                    :elapsed-ms="call.result?.elapsedMs ?? null"
+                    :approved="call.result?.approved ?? null"
+                  />
+                  <div v-if="ai.streamingText" class="flex">
+                    <div
+                      class="min-w-0 max-w-[92%] rounded-2xl rounded-bl-md border border-hairline bg-overlay-2 px-4 py-2.5 text-foreground"
+                    >
+                      <MarkdownView :source="ai.streamingText" />
+                    </div>
+                  </div>
+                  <div
+                    v-else-if="!ai.liveToolCalls.length && !activeReasoning"
+                    class="flex items-center gap-2 text-[11.5px] text-muted-foreground"
+                  >
+                    <Loader2 class="size-3.5 animate-spin" />
+                    {{ t("ai.thinking") }}
+                  </div>
+                </template>
+
                 <div
                   v-for="block in ai.reasoningBlocks"
                   :key="`reasoning-${block.step}`"
@@ -540,37 +571,6 @@ onMounted(() => {
                     </div>
                   </div>
                 </div>
-
-                <template v-if="ai.activeRunId">
-                  <ToolCallCard
-                    v-for="call in ai.liveToolCalls"
-                    :key="call.callId"
-                    class="w-full max-w-[92%]"
-                    :name="call.name"
-                    :status="liveStatus(call)"
-                    :feature="call.feature"
-                    :risk="call.risk"
-                    :sensitive="call.sensitive"
-                    :arguments="call.arguments"
-                    :output="call.result?.output ?? ''"
-                    :elapsed-ms="call.result?.elapsedMs ?? null"
-                    :approved="call.result?.approved ?? null"
-                  />
-                  <div v-if="ai.streamingText" class="flex">
-                    <div
-                      class="min-w-0 max-w-[92%] rounded-2xl rounded-bl-md border border-hairline bg-overlay-2 px-4 py-2.5 text-foreground"
-                    >
-                      <MarkdownView :source="ai.streamingText" />
-                    </div>
-                  </div>
-                  <div
-                    v-else-if="!ai.liveToolCalls.length && !activeReasoning"
-                    class="flex items-center gap-2 text-[11.5px] text-muted-foreground"
-                  >
-                    <Loader2 class="size-3.5 animate-spin" />
-                    {{ t("ai.thinking") }}
-                  </div>
-                </template>
 
                 <p
                   v-if="ai.runStatus === 'cancelled'"

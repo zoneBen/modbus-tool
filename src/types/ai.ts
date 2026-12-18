@@ -19,6 +19,7 @@ export interface AiCapabilities {
   mqtt: boolean;
   automation: boolean;
   fileserver: boolean;
+  localFiles: boolean;
 }
 
 export interface AiProviderProfile {
@@ -286,6 +287,7 @@ export const DEFAULT_AI_CONFIG: AiConfig = {
     mqtt: true,
     automation: true,
     fileserver: true,
+    localFiles: true,
   },
   maxSteps: 12,
   skillsFromCwd: true,
@@ -363,4 +365,5 @@ export const AI_CAPABILITY_KEYS: readonly AiCapabilityKey[] = [
   "mqtt",
   "automation",
   "fileserver",
+  "localFiles",
 ];

@@ -210,6 +210,12 @@ enum Tok {
     Ident(String),
 }
 
+fn undefined_function_hint(name: &str) -> String {
+    format!(
+        "function \"{name}\" not defined（若为变量引用请写 \".{name}\"，例如 ${{.{name}}}；模板变量必须带前导点）"
+    )
+}
+
 struct PipeParser {
     tokens: Vec<Tok>,
     pos: usize,
@@ -262,7 +268,7 @@ impl PipeParser {
         if let Term::Ident(name) = &args[0]
             && !funcs::is_function(name)
         {
-            return Err(format!("function \"{name}\" not defined"));
+            return Err(undefined_function_hint(name));
         }
         Ok(Command { args })
     }
@@ -285,7 +291,7 @@ impl PipeParser {
             Some(Tok::Var(name, path)) => Ok(Term::Var(name, path)),
             Some(Tok::Ident(name)) => {
                 if !funcs::is_function(&name) {
-                    return Err(format!("function \"{name}\" not defined"));
+                    return Err(undefined_function_hint(&name));
                 }
                 Ok(Term::Ident(name))
             }

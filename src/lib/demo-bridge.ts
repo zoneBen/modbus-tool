@@ -3808,6 +3808,7 @@ connected
       mqtt: true,
       automation: true,
       fileserver: true,
+      localFiles: true,
     },
     maxSteps: 12,
     skillsFromCwd: true,

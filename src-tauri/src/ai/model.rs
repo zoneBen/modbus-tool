@@ -37,6 +37,7 @@ pub enum ToolFeature {
     Automation,
     Fileserver,
     Knowledge,
+    LocalFiles,
 }
 
 impl ToolFeature {
@@ -51,6 +52,7 @@ impl ToolFeature {
             Self::Automation => "automation",
             Self::Fileserver => "fileserver",
             Self::Knowledge => "knowledge",
+            Self::LocalFiles => "localFiles",
         }
     }
 
@@ -65,6 +67,7 @@ impl ToolFeature {
             Self::Automation => caps.automation,
             Self::Fileserver => caps.fileserver,
             Self::Knowledge => true,
+            Self::LocalFiles => caps.local_files,
         }
     }
 }
@@ -176,6 +179,9 @@ pub struct AiCapabilities {
     pub automation: bool,
     #[serde(default = "default_true")]
     pub fileserver: bool,
+    /// Basic local filesystem tools (read/write/edit/copy/move/delete text files).
+    #[serde(default = "default_true")]
+    pub local_files: bool,
 }
 
 impl Default for AiCapabilities {
@@ -189,6 +195,7 @@ impl Default for AiCapabilities {
             mqtt: true,
             automation: true,
             fileserver: true,
+            local_files: true,
         }
     }
 }

@@ -105,6 +105,9 @@ export const AI_ZH_EXTRA = {
         automationHint: "项目、任务包、历史审计与按项目主机运行任务。",
         fileserver: "Web 文件服务",
         fileserverHint: "查看、启动与停止内置文件服务。",
+        localFiles: "本地文件读写",
+        localFilesHint:
+          "读取/写入/替换文本文件，复制、移动、删除本地文件或目录（写操作需确认）；网页查看与文件下载归入网络诊断工具。",
       },
       mcpTitle: "MCP 服务（外部 AI 工具）",
       mcpEnabled: "启用 MCP 工具入口",
@@ -402,6 +405,9 @@ export const AI_EN_EXTRA = {
           "Projects, task packages, history audit and running tasks on project hosts.",
         fileserver: "Web file server",
         fileserverHint: "Inspect, start and stop the built-in file server.",
+        localFiles: "Local file operations",
+        localFilesHint:
+          "Read/write/edit text files and copy, move or delete local files and directories (writes require approval); web page viewing and file downloads are under Network diagnostics.",
       },
       mcpTitle: "MCP server (external AI tools)",
       mcpEnabled: "Enable MCP tool endpoint",

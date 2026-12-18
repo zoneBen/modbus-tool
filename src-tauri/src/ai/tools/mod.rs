@@ -3,12 +3,14 @@
 
 pub mod automation;
 pub mod database;
+pub mod files;
 pub mod fileserver;
 pub mod knowledge;
 pub mod mqtt;
 pub mod network;
 pub mod scans;
 pub mod ssh;
+pub mod web;
 pub mod workspace;
 mod workspace_schema;
 
@@ -65,6 +67,8 @@ pub fn definitions() -> Vec<ToolDef> {
     all.extend(workspace_schema::definitions());
     all.extend(scans::definitions());
     all.extend(network::definitions());
+    all.extend(web::definitions());
+    all.extend(files::definitions());
     all.extend(ssh::definitions());
     all.extend(database::definitions());
     all.extend(mqtt::definitions());
@@ -222,7 +226,11 @@ pub async fn dispatch(
     let result = match def.feature {
         ToolFeature::Workspace => workspace::dispatch(runtime, ctx, name, args).await,
         ToolFeature::Scans => scans::dispatch(runtime, ctx, name, args).await,
+        ToolFeature::NetworkTools if web::owns(name) => {
+            Some(web::dispatch(runtime, ctx, name, args).await)
+        }
         ToolFeature::NetworkTools => network::dispatch(runtime, ctx, name, args).await,
+        ToolFeature::LocalFiles => files::dispatch(runtime, ctx, name, args).await,
         ToolFeature::Ssh => ssh::dispatch(runtime, ctx, name, args).await,
         ToolFeature::Database => database::dispatch(runtime, ctx, name, args).await,
         ToolFeature::Mqtt => mqtt::dispatch(runtime, ctx, name, args).await,
