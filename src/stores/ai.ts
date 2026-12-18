@@ -1,8 +1,15 @@
 import { defineStore } from "pinia";
 import { ref } from "vue";
-import { buildAiContext, formatAiError, normalizeAiConfig } from "@/lib/ai-context";
+import {
+  AI_API_KEY_SECRET,
+  buildAiContext,
+  formatAiError,
+  normalizeAiConfig,
+  profileSecretKey,
+} from "@/lib/ai-context";
 import { ipc } from "@/lib/ipc";
 import type {
+  AiAttachment,
   AiAuditRecord,
   AiChatRequest,
   AiCompactResult,
@@ -14,6 +21,7 @@ import type {
   AiDoneEvent,
   AiMessageDto,
   AiProviderConfig,
+  AiReasoningEvent,
   AiReportDetail,
   AiReportSummary,
   AiToolCallEvent,
@@ -28,7 +36,14 @@ import { useSessionsStore } from "./sessions";
 import { useSettingsStore } from "./settings";
 import { useSshStore } from "./ssh";
 
-export const AI_API_KEY_SECRET = "ai.provider.apiKey";
+export { AI_API_KEY_SECRET };
+
+export interface AiThinkingBlock {
+  step: number;
+  text: string;
+  active: boolean;
+  collapsed: boolean;
+}
 
 export interface LiveToolCall extends AiToolCallEvent {
   result?: AiToolResultEvent;
@@ -52,6 +67,7 @@ export const useAiStore = defineStore("ai", () => {
 
   const config = ref<AiConfig>(cloneDefaultConfig());
   const apiKeyConfigured = ref(false);
+  const apiKeysConfigured = ref<Record<string, boolean>>({});
   const configLoaded = ref(false);
   const configError = ref<string | null>(null);
 
@@ -63,6 +79,7 @@ export const useAiStore = defineStore("ai", () => {
 
   const activeRunId = ref<string | null>(null);
   const streamingText = ref("");
+  const reasoningBlocks = ref<AiThinkingBlock[]>([]);
   const liveToolCalls = ref<LiveToolCall[]>([]);
   const pendingApproval = ref<LiveToolCall | null>(null);
   const runStatus = ref<AiRunStatus>("idle");
@@ -102,6 +119,7 @@ export const useAiStore = defineStore("ai", () => {
 
   function applyConfigView(view: AiConfigView): void {
     config.value = normalizeAiConfig(view.config);
+    apiKeysConfigured.value = { ...(view.apiKeysConfigured ?? {}) };
     apiKeyConfigured.value = Boolean(view.apiKeyConfigured);
     configLoaded.value = true;
   }
@@ -120,27 +138,67 @@ export const useAiStore = defineStore("ai", () => {
     applyConfigView(view);
   }
 
-  async function saveApiKey(value: string): Promise<void> {
+  async function saveApiKey(value: string, profileId?: string): Promise<void> {
     const trimmed = value.trim();
     if (!trimmed) return;
-    await ipc.secretSave(AI_API_KEY_SECRET, trimmed);
-    apiKeyConfigured.value = true;
+    const target = profileId || config.value.activeProfileId;
+    await ipc.secretSave(profileSecretKey(target), trimmed);
+    apiKeysConfigured.value = { ...apiKeysConfigured.value, [target]: true };
+    if (target === config.value.activeProfileId) apiKeyConfigured.value = true;
   }
 
-  async function clearApiKey(): Promise<void> {
-    await ipc.secretDelete(AI_API_KEY_SECRET);
-    apiKeyConfigured.value = false;
+  async function clearApiKey(profileId?: string): Promise<void> {
+    const target = profileId || config.value.activeProfileId;
+    await ipc.secretDelete(profileSecretKey(target));
+    apiKeysConfigured.value = { ...apiKeysConfigured.value, [target]: false };
+    if (target === config.value.activeProfileId) apiKeyConfigured.value = false;
   }
 
-  async function testConnection(provider?: AiProviderConfig | null): Promise<string> {
-    return ipc.aiTestConnection(provider ?? null);
+  async function testConnection(
+    provider?: AiProviderConfig | null,
+    profileId?: string | null,
+  ): Promise<string> {
+    return ipc.aiTestConnection(provider ?? null, profileId ?? config.value.activeProfileId);
   }
 
   function resetRunState(): void {
     streamingText.value = "";
+    reasoningBlocks.value = [];
     liveToolCalls.value = [];
     pendingApproval.value = null;
     runError.value = null;
+  }
+
+  function collapseThinking(): void {
+    if (!reasoningBlocks.value.some((block) => block.active)) return;
+    reasoningBlocks.value = reasoningBlocks.value.map((block) =>
+      block.active ? { ...block, active: false, collapsed: true } : block,
+    );
+  }
+
+  function applyReasoning(event: AiReasoningEvent): void {
+    if (event.runId !== activeRunId.value || !event.delta) return;
+    const existing = reasoningBlocks.value.find((block) => block.step === event.step);
+    if (existing) {
+      reasoningBlocks.value = reasoningBlocks.value.map((block) =>
+        block.step === event.step
+          ? { ...block, text: block.text + event.delta, active: true, collapsed: false }
+          : block,
+      );
+      return;
+    }
+    reasoningBlocks.value = [
+      ...reasoningBlocks.value.map((block) =>
+        block.active ? { ...block, active: false, collapsed: true } : block,
+      ),
+      { step: event.step, text: event.delta, active: true, collapsed: false },
+    ];
+  }
+
+  function toggleThinkingStep(step: number): void {
+    reasoningBlocks.value = reasoningBlocks.value.map((block) =>
+      block.step === step ? { ...block, collapsed: !block.collapsed } : block,
+    );
   }
 
   async function refreshConversations(): Promise<void> {
@@ -202,23 +260,36 @@ export const useAiStore = defineStore("ai", () => {
     await refreshConversations();
   }
 
-  async function sendMessage(text: string): Promise<void> {
+  async function sendMessage(text: string, attachments: AiAttachment[] = []): Promise<void> {
     const trimmed = text.trim();
-    if (!trimmed || activeRunId.value) return;
+    if (!trimmed && !attachments.length) return;
     const previousMessages = messages.value;
     const optimistic: AiMessageDto = {
       id: `local-${Date.now()}`,
       conversationId: activeConversationId.value ?? "",
       role: "user",
       content: trimmed,
+      ...(attachments.length ? { attachments } : {}),
       createdAtMs: Date.now(),
     };
+    if (activeRunId.value) {
+      const runId = activeRunId.value;
+      messages.value = [...messages.value, optimistic];
+      try {
+        await ipc.aiChatSteer(runId, trimmed, attachments);
+      } catch (error: unknown) {
+        messages.value = previousMessages;
+        throw error;
+      }
+      return;
+    }
     messages.value = [...messages.value, optimistic];
     resetRunState();
     runStatus.value = "running";
     const request: AiChatRequest = {
       conversationId: activeConversationId.value,
       message: trimmed,
+      attachments,
       context: buildContext(),
     };
     try {
@@ -264,11 +335,13 @@ export const useAiStore = defineStore("ai", () => {
 
   function applyDelta(event: AiDeltaEvent): void {
     if (event.runId !== activeRunId.value) return;
+    collapseThinking();
     streamingText.value += event.delta;
   }
 
   function applyToolCall(event: AiToolCallEvent): void {
     if (event.runId !== activeRunId.value) return;
+    collapseThinking();
     const existing = liveToolCalls.value.find((call) => call.callId === event.callId);
     const next: LiveToolCall = existing
       ? { ...existing, ...event, result: existing.result, decision: existing.decision }
@@ -281,6 +354,7 @@ export const useAiStore = defineStore("ai", () => {
 
   function applyToolResult(event: AiToolResultEvent): void {
     if (event.runId !== activeRunId.value) return;
+    collapseThinking();
     liveToolCalls.value = liveToolCalls.value.map((call) =>
       call.callId === event.callId ? { ...call, result: event } : call,
     );
@@ -292,6 +366,7 @@ export const useAiStore = defineStore("ai", () => {
     const conversationId = event.conversationId;
     activeRunId.value = null;
     pendingApproval.value = null;
+    collapseThinking();
     streamingText.value = "";
     runStatus.value =
       event.status === "completed"
@@ -362,6 +437,7 @@ export const useAiStore = defineStore("ai", () => {
     if (initialized) return;
     initialized = true;
     await ipc.on("ai:delta", applyDelta);
+    await ipc.on("ai:reasoning", applyReasoning);
     await ipc.on("ai:tool_call", applyToolCall);
     await ipc.on("ai:tool_result", applyToolResult);
     await ipc.on("ai:done", (event) => {
@@ -379,6 +455,7 @@ export const useAiStore = defineStore("ai", () => {
   return {
     config,
     apiKeyConfigured,
+    apiKeysConfigured,
     configLoaded,
     configError,
     conversations,
@@ -388,6 +465,7 @@ export const useAiStore = defineStore("ai", () => {
     compacting,
     activeRunId,
     streamingText,
+    reasoningBlocks,
     liveToolCalls,
     pendingApproval,
     runStatus,
@@ -412,6 +490,7 @@ export const useAiStore = defineStore("ai", () => {
     deleteConversation,
     compactActiveConversation,
     sendMessage,
+    toggleThinkingStep,
     stopRun,
     respondApproval,
     refreshReports,

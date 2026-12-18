@@ -1,9 +1,53 @@
-import type { AiCapabilities, AiCapabilityKey, AiConfig, AiUiContext } from "@/types/ai";
+import type {
+  AiCapabilities,
+  AiCapabilityKey,
+  AiConfig,
+  AiProviderConfig,
+  AiProviderProfile,
+  AiUiContext,
+} from "@/types/ai";
 import { AI_CAPABILITY_KEYS, DEFAULT_AI_CONFIG } from "@/types/ai";
+
+export const AI_API_KEY_SECRET = "ai.provider.apiKey";
+export const DEFAULT_AI_PROFILE_ID = "default";
+
+export function profileSecretKey(profileId: string): string {
+  return profileId === DEFAULT_AI_PROFILE_ID
+    ? AI_API_KEY_SECRET
+    : `ai.provider.${profileId}.apiKey`;
+}
+
+function normalizeProvider(input: Partial<AiProviderConfig> | null | undefined): AiProviderConfig {
+  const base = DEFAULT_AI_CONFIG.provider;
+  const provider = { ...base, ...(input ?? {}) };
+  return {
+    protocol: provider.protocol === "anthropic" ? "anthropic" : "openai",
+    baseUrl: typeof provider.baseUrl === "string" ? provider.baseUrl : base.baseUrl,
+    model: typeof provider.model === "string" ? provider.model : base.model,
+    timeoutMs:
+      typeof provider.timeoutMs === "number" && Number.isFinite(provider.timeoutMs)
+        ? provider.timeoutMs
+        : base.timeoutMs,
+    maxTokens:
+      typeof provider.maxTokens === "number" && provider.maxTokens > 0
+        ? Math.round(provider.maxTokens)
+        : null,
+  };
+}
+
+function sanitizeProfileId(value: unknown, fallback: string): string {
+  const cleaned =
+    typeof value === "string"
+      ? value
+          .trim()
+          .replace(/[^a-zA-Z0-9_-]/g, "-")
+          .slice(0, 48)
+      : "";
+  return cleaned || fallback;
+}
 
 export function normalizeAiConfig(input: Partial<AiConfig> | null | undefined): AiConfig {
   const base = DEFAULT_AI_CONFIG;
-  const provider = { ...base.provider, ...(input?.provider ?? {}) };
   const capabilities = {
     ...base.capabilities,
     ...(input?.capabilities ?? {}),
@@ -12,23 +56,51 @@ export function normalizeAiConfig(input: Partial<AiConfig> | null | undefined): 
   for (const key of AI_CAPABILITY_KEYS) {
     normalizedCapabilities[key] = capabilities[key] !== false;
   }
+  const rawProfiles = Array.isArray(input?.profiles) ? input.profiles.slice(0, 20) : [];
+  const profiles: AiProviderProfile[] = rawProfiles.length
+    ? (() => {
+        const used = new Set<string>();
+        return rawProfiles.map((profile, index) => {
+          const fallbackId = index === 0 ? DEFAULT_AI_PROFILE_ID : `profile-${index + 1}`;
+          let id = sanitizeProfileId(profile?.id, fallbackId);
+          if (used.has(id)) {
+            const baseId = id;
+            let suffix = 2;
+            while (used.has(`${baseId}-${suffix}`)) suffix += 1;
+            id = `${baseId}-${suffix}`;
+          }
+          used.add(id);
+          const rawName = typeof profile?.name === "string" ? profile.name.trim() : "";
+          return {
+            id,
+            name: rawName ? rawName.slice(0, 40) : `配置 ${index + 1}`,
+            provider: normalizeProvider(profile?.provider),
+          };
+        });
+      })()
+    : [
+        {
+          id: sanitizeProfileId(input?.activeProfileId, DEFAULT_AI_PROFILE_ID),
+          name: "默认配置",
+          provider: normalizeProvider(input?.provider),
+        },
+      ];
+  const requestedActive =
+    typeof input?.activeProfileId === "string" ? input.activeProfileId.trim() : "";
+  const activeProfileId = profiles.some((profile) => profile.id === requestedActive)
+    ? requestedActive
+    : profiles.some((profile) => profile.id === DEFAULT_AI_PROFILE_ID)
+      ? DEFAULT_AI_PROFILE_ID
+      : profiles[0].id;
+  const activeProvider =
+    profiles.find((profile) => profile.id === activeProfileId)?.provider ?? profiles[0].provider;
   return {
     enabled: Boolean(input?.enabled ?? base.enabled),
     mcpEnabled: Boolean(input?.mcpEnabled ?? base.mcpEnabled),
     autonomy: input?.autonomy === "full" ? "full" : "confirm",
-    provider: {
-      protocol: provider.protocol === "anthropic" ? "anthropic" : "openai",
-      baseUrl: typeof provider.baseUrl === "string" ? provider.baseUrl : base.provider.baseUrl,
-      model: typeof provider.model === "string" ? provider.model : base.provider.model,
-      timeoutMs:
-        typeof provider.timeoutMs === "number" && Number.isFinite(provider.timeoutMs)
-          ? provider.timeoutMs
-          : base.provider.timeoutMs,
-      maxTokens:
-        typeof provider.maxTokens === "number" && provider.maxTokens > 0
-          ? Math.round(provider.maxTokens)
-          : null,
-    },
+    provider: { ...activeProvider },
+    profiles,
+    activeProfileId,
     capabilities: normalizedCapabilities as AiCapabilities,
     maxSteps:
       typeof input?.maxSteps === "number" && Number.isFinite(input.maxSteps)

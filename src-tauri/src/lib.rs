@@ -100,6 +100,9 @@ fn forward(app: &tauri::AppHandle, event: AppEvent) {
         AppEvent::AiDelta(payload) => {
             let _ = app.emit("ai:delta", payload);
         }
+        AppEvent::AiReasoning(payload) => {
+            let _ = app.emit("ai:reasoning", payload);
+        }
         AppEvent::AiToolCall(payload) => {
             let _ = app.emit("ai:tool_call", payload);
         }
@@ -365,6 +368,7 @@ pub fn run() {
             ai::ai_test_connection,
             ai::ai_chat_send,
             ai::ai_chat_stop,
+            ai::ai_chat_steer,
             ai::ai_approval_respond,
             ai::ai_conversations_list,
             ai::ai_conversation_get,

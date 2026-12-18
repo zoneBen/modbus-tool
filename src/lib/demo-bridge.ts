@@ -1,5 +1,6 @@
 import type { AppEventMap, AppEventName, IpcApi } from "@/types/commands";
 import type {
+  AiAttachment,
   AiAuditRecord,
   AiChatRequest,
   AiChatStart,
@@ -12,6 +13,7 @@ import type {
   AiReportSummary,
 } from "@/types/ai";
 import { parse as parseYaml } from "yaml";
+import { normalizeAiConfig } from "./ai-context";
 import type {
   AutomationProject,
   AutomationProjectInput,
@@ -3783,17 +3785,20 @@ connected
   >();
   const demoAiAudit: AiAuditRecord[] = [];
   const demoAiReports: AiReportDetail[] = [];
+  const demoAiProvider: AiConfig["provider"] = {
+    protocol: "openai",
+    baseUrl: "https://api.deepseek.com",
+    model: "deepseek-chat",
+    timeoutMs: 120_000,
+    maxTokens: null,
+  };
   let demoAiConfig: AiConfig = {
     enabled: false,
     mcpEnabled: false,
     autonomy: "confirm",
-    provider: {
-      protocol: "openai",
-      baseUrl: "https://api.deepseek.com",
-      model: "deepseek-chat",
-      timeoutMs: 120_000,
-      maxTokens: null,
-    },
+    provider: { ...demoAiProvider },
+    profiles: [{ id: "default", name: "默认配置", provider: { ...demoAiProvider } }],
+    activeProfileId: "default",
     capabilities: {
       workspace: true,
       scans: true,
@@ -3817,9 +3822,18 @@ connected
     return `${prefix}-${Date.now().toString(36)}-${demoAiSequence}`;
   }
 
+  function demoAiSecretKey(profileId: string): string {
+    return profileId === "default" ? "ai.provider.apiKey" : `ai.provider.${profileId}.apiKey`;
+  }
+
   function demoAiConfigView(): AiConfigView {
-    const apiKey = demoSecrets.get("ai.provider.apiKey") ?? "";
-    return { config: clone(demoAiConfig), apiKeyConfigured: apiKey.trim().length > 0 };
+    const apiKeysConfigured: Record<string, boolean> = {};
+    for (const profile of demoAiConfig.profiles) {
+      apiKeysConfigured[profile.id] =
+        (demoSecrets.get(demoAiSecretKey(profile.id)) ?? "").trim().length > 0;
+    }
+    const apiKeyConfigured = Boolean(apiKeysConfigured[demoAiConfig.activeProfileId]);
+    return { config: clone(demoAiConfig), apiKeyConfigured, apiKeysConfigured };
   }
 
   async function aiConfigGet(): Promise<AiConfigView> {
@@ -3828,11 +3842,14 @@ connected
   }
 
   async function aiConfigSave(config: AiConfig): Promise<AiConfigView> {
-    demoAiConfig = clone(config);
+    demoAiConfig = normalizeAiConfig(config);
     return demoAiConfigView();
   }
 
-  async function aiTestConnection(provider?: AiProviderConfig | null): Promise<string> {
+  async function aiTestConnection(
+    provider?: AiProviderConfig | null,
+    _profileId?: string | null,
+  ): Promise<string> {
     const target = provider ?? demoAiConfig.provider;
     if (!target.baseUrl.trim() || !target.model.trim()) {
       throw new Error("请先填写 Base URL 与模型名称");
@@ -3846,7 +3863,8 @@ connected
       throw new Error("AI 助手未启用：请先在 设置 → AI 助手 中开启并配置提供方");
     }
     const text = request.message.trim();
-    if (!text) throw new Error("消息不能为空");
+    const attachments = request.attachments ?? [];
+    if (!text && !attachments.length) throw new Error("消息不能为空");
     let conversation = request.conversationId
       ? demoAiConversations.get(request.conversationId)
       : undefined;
@@ -3856,7 +3874,7 @@ connected
       conversation = {
         summary: {
           id,
-          title: text.slice(0, 32),
+          title: text ? text.slice(0, 32) : "图片消息",
           createdAtMs: now,
           updatedAtMs: now,
           messageCount: 0,
@@ -3872,6 +3890,7 @@ connected
       conversationId,
       role: "user",
       content: text,
+      ...(attachments.length ? { attachments } : {}),
       createdAtMs: now,
     });
     conv.summary.messageCount = conv.messages.length;
@@ -3881,7 +3900,18 @@ connected
     const timers: ReturnType<typeof setTimeout>[] = [];
     const run = { timers, cancelled: false, conversationId };
     demoAiRuns.set(runId, run);
-    const reply = `（演示模式模拟回复）已收到：“${text}”。\n\n桌面版会调用真实 OpenAI 兼容模型与软件内置工具完成诊断、确认与复测；浏览器演示模式仅展示事件流与界面。`;
+    const reply = `（演示模式模拟回复）已收到：“${text}${attachments.length ? `（附带 ${attachments.length} 张图片）` : ""}”。\n\n桌面版会调用真实 OpenAI 兼容模型与软件内置工具完成诊断、确认与复测；浏览器演示模式仅展示事件流与界面。`;
+    timers.push(
+      setTimeout(() => {
+        if (run.cancelled) return;
+        emit("ai:reasoning", {
+          runId,
+          conversationId,
+          step: 0,
+          delta: "正在分析用户描述并准备调用工作区快照工具获取当前状态…",
+        });
+      }, 60),
+    );
     timers.push(
       setTimeout(() => {
         if (run.cancelled) return;
@@ -3969,6 +3999,29 @@ connected
       );
     });
     return { runId, conversationId };
+  }
+
+  async function aiChatSteer(
+    runId: string,
+    message: string,
+    attachments: AiAttachment[] = [],
+  ): Promise<void> {
+    const run = demoAiRuns.get(runId);
+    if (!run) throw new Error("当前没有正在运行的对话，请重新发送消息");
+    const text = message.trim();
+    if (!text && !attachments.length) throw new Error("消息不能为空");
+    const entry = demoAiConversations.get(run.conversationId);
+    if (!entry) throw new Error("会话不存在或已删除");
+    entry.messages.push({
+      id: demoAiNextId("m"),
+      conversationId: run.conversationId,
+      role: "user",
+      content: text,
+      ...(attachments.length ? { attachments } : {}),
+      createdAtMs: Date.now(),
+    });
+    entry.summary.messageCount = entry.messages.length;
+    entry.summary.updatedAtMs = Date.now();
   }
 
   async function aiChatStop(runId: string): Promise<boolean> {
@@ -4186,6 +4239,7 @@ connected
     aiConfigSave,
     aiTestConnection,
     aiChatSend,
+    aiChatSteer,
     aiChatStop,
     aiApprovalRespond,
     aiConversationsList,

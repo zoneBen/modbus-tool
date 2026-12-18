@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { Bot, CheckCircle2, FolderOpen, PlugZap, Save, Trash2 } from "@lucide/vue";
+import { Bot, CheckCircle2, FolderOpen, PlugZap, Plus, Save, Trash2 } from "@lucide/vue";
 import { computed, onMounted, ref } from "vue";
 import { useI18n } from "vue-i18n";
 import { toast } from "vue-sonner";
@@ -22,15 +22,16 @@ import { useAiStore } from "@/stores/ai";
 import {
   AI_CAPABILITY_KEYS,
   AI_PROVIDER_PRESETS,
+  DEFAULT_AI_PROVIDER,
   type AiCapabilityKey,
   type AiProtocol,
+  type AiProviderProfile,
 } from "@/types/ai";
 
 const { t } = useI18n();
 const ai = useAiStore();
 
 const draft = ref(normalizeAiConfig(ai.config));
-const apiKeyConfigured = computed<boolean>(() => ai.apiKeyConfigured);
 const configError = computed<string | null>(() => ai.configError);
 const apiKeyInput = ref("");
 const maxTokensInput = ref("");
@@ -38,6 +39,31 @@ const saving = ref(false);
 const testing = ref(false);
 const presetId = ref("");
 const clearKeyOpen = ref(false);
+const removeProfileOpen = ref(false);
+
+const activeProfile = computed<AiProviderProfile>(
+  () =>
+    draft.value.profiles.find((profile) => profile.id === draft.value.activeProfileId) ??
+    draft.value.profiles[0],
+);
+
+const apiKeyConfigured = computed<boolean>(() =>
+  Boolean(ai.apiKeysConfigured[draft.value.activeProfileId]),
+);
+
+const profileOptions = computed(() =>
+  draft.value.profiles.map((profile) => ({ value: profile.id, label: profile.name || profile.id })),
+);
+
+const profileName = computed<string>({
+  get: () => activeProfile.value?.name ?? "",
+  set: (name: string) => {
+    const activeId = draft.value.activeProfileId;
+    draft.value.profiles = draft.value.profiles.map((profile) =>
+      profile.id === activeId ? { ...profile, name } : profile,
+    );
+  },
+});
 
 const presetOptions = computed(() => [
   { value: "", label: t("settingsPage.ai.providerPreset") },
@@ -73,12 +99,81 @@ function selectPreset(value: string | number): void {
   draft.value.provider.model = preset.model;
 }
 
-function syncDraftFromStore(): void {
-  draft.value = normalizeAiConfig(ai.config);
+function refreshProviderInputs(): void {
   maxTokensInput.value =
     typeof draft.value.provider.maxTokens === "number" && draft.value.provider.maxTokens > 0
       ? String(draft.value.provider.maxTokens)
       : "";
+}
+
+function commitProviderToActiveProfile(): void {
+  const activeId = draft.value.activeProfileId;
+  const raw = maxTokensInput.value.trim();
+  const parsed = raw ? Number(raw) : 0;
+  const maxTokens = raw && Number.isFinite(parsed) && parsed > 0 ? Math.round(parsed) : null;
+  const provider = { ...draft.value.provider, maxTokens };
+  draft.value.profiles = draft.value.profiles.map((profile) =>
+    profile.id === activeId ? { ...profile, provider: { ...provider } } : profile,
+  );
+  draft.value.provider = provider;
+}
+
+function selectProfile(value: string | number): void {
+  const id = String(value);
+  if (!id || id === draft.value.activeProfileId) return;
+  commitProviderToActiveProfile();
+  const target = draft.value.profiles.find((profile) => profile.id === id);
+  if (!target) return;
+  draft.value.activeProfileId = target.id;
+  draft.value.provider = { ...target.provider };
+  presetId.value = "";
+  apiKeyInput.value = "";
+  refreshProviderInputs();
+}
+
+function addProfile(): void {
+  if (draft.value.profiles.length >= 20) return;
+  commitProviderToActiveProfile();
+  let index = draft.value.profiles.length + 1;
+  let id = `profile-${Date.now().toString(36)}`;
+  while (draft.value.profiles.some((profile) => profile.id === id)) {
+    id = `profile-${Date.now().toString(36)}-${index}`;
+    index += 1;
+  }
+  const provider = { ...DEFAULT_AI_PROVIDER };
+  const profile: AiProviderProfile = {
+    id,
+    name: t("settingsPage.ai.profileNewName", { index }),
+    provider,
+  };
+  draft.value.profiles = [...draft.value.profiles, profile];
+  draft.value.activeProfileId = id;
+  draft.value.provider = { ...provider };
+  presetId.value = "";
+  apiKeyInput.value = "";
+  refreshProviderInputs();
+}
+
+function removeProfile(): void {
+  removeProfileOpen.value = false;
+  if (draft.value.profiles.length <= 1) return;
+  const remaining = draft.value.profiles.filter(
+    (profile) => profile.id !== draft.value.activeProfileId,
+  );
+  if (!remaining.length) return;
+  draft.value.profiles = remaining;
+  draft.value.activeProfileId = remaining[0].id;
+  draft.value.provider = { ...remaining[0].provider };
+  presetId.value = "";
+  apiKeyInput.value = "";
+  refreshProviderInputs();
+}
+
+function syncDraftFromStore(): void {
+  draft.value = normalizeAiConfig(ai.config);
+  const active = draft.value.profiles.find((profile) => profile.id === draft.value.activeProfileId);
+  if (active) draft.value.provider = { ...active.provider };
+  refreshProviderInputs();
 }
 
 async function pickSkillsDir(): Promise<void> {
@@ -94,7 +189,8 @@ async function testAiConnection(): Promise<void> {
   if (testing.value) return;
   testing.value = true;
   try {
-    const result = await ai.testConnection(draft.value.provider);
+    commitProviderToActiveProfile();
+    const result = await ai.testConnection(draft.value.provider, draft.value.activeProfileId);
     toast.success(t("settingsPage.ai.testOk"), { description: result });
   } catch (error: unknown) {
     toast.error(t("settingsPage.ai.testFailed"), { description: formatAiError(error) });
@@ -107,8 +203,10 @@ async function saveAiConfig(): Promise<void> {
   if (saving.value) return;
   saving.value = true;
   try {
+    commitProviderToActiveProfile();
     const next = normalizeAiConfig(draft.value);
     const rawMaxTokens = maxTokensInput.value.trim();
+    let maxTokens: number | null = null;
     if (rawMaxTokens) {
       const parsed = Number(rawMaxTokens);
       if (!Number.isFinite(parsed) || parsed <= 0) {
@@ -117,13 +215,20 @@ async function saveAiConfig(): Promise<void> {
         });
         return;
       }
-      next.provider.maxTokens = Math.round(parsed);
-    } else {
-      next.provider.maxTokens = null;
+      maxTokens = Math.round(parsed);
     }
+    const activeId = next.activeProfileId;
+    next.profiles = next.profiles.map((profile) =>
+      profile.id === activeId
+        ? { ...profile, provider: { ...profile.provider, maxTokens } }
+        : profile,
+    );
+    next.provider = {
+      ...(next.profiles.find((profile) => profile.id === activeId)?.provider ?? next.provider),
+    };
     await ai.saveConfig(next);
     if (apiKeyInput.value.trim()) {
-      await ai.saveApiKey(apiKeyInput.value);
+      await ai.saveApiKey(apiKeyInput.value, activeId);
       apiKeyInput.value = "";
     }
     syncDraftFromStore();
@@ -138,7 +243,7 @@ async function saveAiConfig(): Promise<void> {
 async function confirmClearApiKey(): Promise<void> {
   clearKeyOpen.value = false;
   try {
-    await ai.clearApiKey();
+    await ai.clearApiKey(draft.value.activeProfileId);
     toast.success(t("settingsPage.ai.apiKeyCleared"));
   } catch (error: unknown) {
     toast.error(t("settingsPage.ai.saveFailed"), { description: formatAiError(error) });
@@ -173,6 +278,69 @@ onMounted(async () => {
     <h3 class="text-[13px] font-semibold">{{ t("settingsPage.ai.provider") }}</h3>
     <p class="mt-1 text-[11px] text-muted-foreground">{{ t("settingsPage.ai.serverUrlHint") }}</p>
     <div class="mt-4 grid gap-3 border-t border-hairline pt-4">
+      <div class="grid grid-cols-[150px_minmax(0,1fr)] items-start gap-3">
+        <label class="pt-1.5 text-[12px] text-muted-foreground" for="ai-profile-select">
+          {{ t("settingsPage.ai.profile") }}
+        </label>
+        <div class="space-y-1.5">
+          <div class="flex flex-wrap gap-2">
+            <FormSelect
+              class="min-w-[180px] flex-1"
+              :model-value="draft.activeProfileId"
+              :options="profileOptions"
+              @update:model-value="selectProfile"
+            />
+            <Button
+              variant="outline"
+              size="sm"
+              class="h-9 shrink-0 gap-1 px-2.5 text-[11px]"
+              @click="addProfile"
+            >
+              <Plus class="size-3.5" />
+              {{ t("settingsPage.ai.profileAdd") }}
+            </Button>
+            <Button
+              variant="ghost"
+              size="sm"
+              class="h-9 shrink-0 gap-1 px-2 text-[11px] text-muted-foreground"
+              :disabled="draft.profiles.length <= 1"
+              @click="removeProfileOpen = true"
+            >
+              <Trash2 class="size-3.5" />
+              {{ t("settingsPage.ai.profileRemove") }}
+            </Button>
+          </div>
+          <div class="flex flex-wrap items-center gap-2 text-[11px]">
+            <span
+              class="rounded-full border px-2 py-0.5"
+              :class="
+                draft.activeProfileId === ai.config.activeProfileId
+                  ? 'border-signal/25 bg-signal/10 text-signal'
+                  : 'border-hairline bg-well text-muted-foreground'
+              "
+            >
+              {{
+                draft.activeProfileId === ai.config.activeProfileId
+                  ? t("settingsPage.ai.profileActive")
+                  : t("settingsPage.ai.profileInactive")
+              }}
+            </span>
+            <span class="text-muted-foreground">{{ t("settingsPage.ai.profileHint") }}</span>
+          </div>
+        </div>
+      </div>
+      <div class="grid grid-cols-[150px_minmax(0,1fr)] items-center gap-3">
+        <label class="text-[12px] text-muted-foreground" for="ai-profile-name">
+          {{ t("settingsPage.ai.profileName") }}
+        </label>
+        <Input
+          id="ai-profile-name"
+          v-model="profileName"
+          class="h-9 rounded-md border-hairline-strong bg-well text-[12px]"
+          :placeholder="t('settingsPage.ai.profileNamePlaceholder')"
+          autocomplete="off"
+        />
+      </div>
       <div class="grid grid-cols-[150px_minmax(0,1fr)] items-center gap-3">
         <label class="text-[12px] text-muted-foreground" for="ai-provider-preset">
           {{ t("settingsPage.ai.providerPreset") }}
@@ -502,6 +670,28 @@ onMounted(async () => {
       {{ t("settingsPage.ai.loadFailed") }}: {{ configError }}
     </span>
   </div>
+
+  <AlertDialog
+    :open="removeProfileOpen"
+    @update:open="(open) => (removeProfileOpen = Boolean(open))"
+  >
+    <AlertDialogContent
+      class="border-glass-border bg-[color:var(--glass-strong)] backdrop-blur-2xl"
+    >
+      <AlertDialogHeader>
+        <AlertDialogTitle>{{ t("settingsPage.ai.profileRemove") }}</AlertDialogTitle>
+        <AlertDialogDescription>{{
+          t("settingsPage.ai.profileRemoveConfirm")
+        }}</AlertDialogDescription>
+      </AlertDialogHeader>
+      <AlertDialogFooter>
+        <AlertDialogCancel>{{ t("common.cancel") }}</AlertDialogCancel>
+        <Button class="gap-1.5" @click="removeProfile">
+          {{ t("settingsPage.ai.profileRemove") }}
+        </Button>
+      </AlertDialogFooter>
+    </AlertDialogContent>
+  </AlertDialog>
 
   <AlertDialog :open="clearKeyOpen" @update:open="(open) => (clearKeyOpen = Boolean(open))">
     <AlertDialogContent

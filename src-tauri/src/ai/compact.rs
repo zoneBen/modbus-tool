@@ -113,8 +113,9 @@ pub async fn compact_messages_with_client(
         ChatMessage::user(format!("以下是需要压缩的早期对话记录：\n\n{transcript}")),
     ];
     let mut on_delta = |_: &str| {};
+    let mut on_reasoning = |_: &str| {};
     let response = client
-        .complete(&request, &[], cancel, &mut on_delta)
+        .complete(&request, &[], cancel, &mut on_delta, &mut on_reasoning)
         .await?;
     let summary = truncate_text(response.content.trim(), SUMMARY_MAX_CHARS);
     if summary.trim().is_empty() {
@@ -163,6 +164,7 @@ mod tests {
             tool_calls: Vec::new(),
             tool_call_id: None,
             name: None,
+            attachments: Vec::new(),
             created_at_ms: timestamp,
         }
     }

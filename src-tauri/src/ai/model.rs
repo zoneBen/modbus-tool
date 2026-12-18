@@ -131,6 +131,20 @@ pub struct AiProviderConfig {
     pub max_tokens: Option<u32>,
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AiProviderProfile {
+    #[serde(default)]
+    pub id: String,
+    #[serde(default)]
+    pub name: String,
+    #[serde(default)]
+    pub provider: AiProviderConfig,
+}
+
+pub const DEFAULT_PROFILE_ID: &str = "default";
+const MAX_PROVIDER_PROFILES: usize = 20;
+
 impl Default for AiProviderConfig {
     fn default() -> Self {
         Self {
@@ -190,6 +204,12 @@ pub struct AiConfig {
     pub autonomy: AutonomyMode,
     #[serde(default)]
     pub provider: AiProviderConfig,
+    /// Saved provider configurations (API key + base URL + model). The active
+    /// profile is selected by `active_profile_id`; `provider` mirrors it.
+    #[serde(default)]
+    pub profiles: Vec<AiProviderProfile>,
+    #[serde(default)]
+    pub active_profile_id: String,
     #[serde(default)]
     pub capabilities: AiCapabilities,
     #[serde(default = "default_max_steps")]
@@ -220,6 +240,8 @@ impl Default for AiConfig {
             mcp_enabled: false,
             autonomy: AutonomyMode::Confirm,
             provider: AiProviderConfig::default(),
+            profiles: Vec::new(),
+            active_profile_id: String::new(),
             capabilities: AiCapabilities::default(),
             max_steps: default_max_steps(),
             skills_from_cwd: true,
@@ -230,11 +252,98 @@ impl Default for AiConfig {
     }
 }
 
+impl AiConfig {
+    /// Ensures `profiles` contains at least one valid profile, migrates the
+    /// legacy single-provider config, and keeps `provider` in sync with the
+    /// active profile.
+    pub fn normalize_profiles(&mut self) {
+        if self.profiles.is_empty() {
+            let id = {
+                let trimmed = self.active_profile_id.trim();
+                if trimmed.is_empty() {
+                    DEFAULT_PROFILE_ID.to_owned()
+                } else {
+                    trimmed.to_owned()
+                }
+            };
+            self.profiles.push(AiProviderProfile {
+                id: id.clone(),
+                name: "默认配置".to_owned(),
+                provider: self.provider.clone(),
+            });
+            self.active_profile_id = id;
+        }
+        self.profiles.truncate(MAX_PROVIDER_PROFILES);
+        let mut used = std::collections::HashSet::new();
+        for (index, profile) in self.profiles.iter_mut().enumerate() {
+            let mut id = profile.id.trim().to_owned();
+            if id.is_empty() {
+                id = if index == 0 {
+                    DEFAULT_PROFILE_ID.to_owned()
+                } else {
+                    format!("profile-{}", index + 1)
+                };
+            }
+            id = id
+                .chars()
+                .map(|ch| {
+                    if ch.is_ascii_alphanumeric() || ch == '-' || ch == '_' {
+                        ch
+                    } else {
+                        '-'
+                    }
+                })
+                .take(48)
+                .collect::<String>();
+            if id.is_empty() {
+                id = format!("profile-{}", index + 1);
+            }
+            let base = id.clone();
+            let mut suffix = 2;
+            while !used.insert(id.clone()) {
+                id = format!("{base}-{suffix}");
+                suffix += 1;
+            }
+            profile.id = id;
+            if profile.name.trim().is_empty() {
+                profile.name = format!("配置 {}", index + 1);
+            } else {
+                profile.name = profile.name.trim().chars().take(40).collect();
+            }
+        }
+        if self.active_profile_id.trim().is_empty()
+            || !self
+                .profiles
+                .iter()
+                .any(|profile| profile.id == self.active_profile_id)
+        {
+            self.active_profile_id = self.profiles[0].id.clone();
+        }
+        if let Some(active) = self
+            .profiles
+            .iter()
+            .find(|profile| profile.id == self.active_profile_id)
+        {
+            self.provider = active.provider.clone();
+        }
+    }
+
+    pub fn active_profile_id(&self) -> &str {
+        let trimmed = self.active_profile_id.trim();
+        if trimmed.is_empty() {
+            DEFAULT_PROFILE_ID
+        } else {
+            trimmed
+        }
+    }
+}
+
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct AiConfigView {
     pub config: AiConfig,
     pub api_key_configured: bool,
+    pub api_keys_configured: std::collections::HashMap<String, bool>,
 }
 
 // ---------------------------------------------------------------------------
@@ -384,12 +493,23 @@ pub struct AiUiContext {
 // ---------------------------------------------------------------------------
 // Chat / conversation DTOs.
 
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AiAttachment {
+    #[serde(default)]
+    pub name: String,
+    pub media_type: String,
+    pub data_base64: String,
+}
+
 #[derive(Debug, Clone, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct AiChatRequest {
     #[serde(default)]
     pub conversation_id: Option<String>,
     pub message: String,
+    #[serde(default)]
+    pub attachments: Vec<AiAttachment>,
     #[serde(default)]
     pub context: AiUiContext,
 }
@@ -423,6 +543,8 @@ pub struct AiMessageDto {
     pub tool_call_id: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub name: Option<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub attachments: Vec<AiAttachment>,
     pub created_at_ms: i64,
 }
 
@@ -566,6 +688,15 @@ pub struct AiDeltaEvent {
     pub run_id: String,
     pub conversation_id: String,
     pub delta: String,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AiReasoningEvent {
+    pub run_id: String,
+    pub conversation_id: String,
+    pub delta: String,
+    pub step: u32,
 }
 
 #[derive(Debug, Clone, Serialize)]

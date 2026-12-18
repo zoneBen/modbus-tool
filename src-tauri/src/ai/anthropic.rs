@@ -97,7 +97,26 @@ pub fn build_request_body(
             }
             "user" => {
                 flush_tool_results(&mut pending_tool_results, &mut api_messages);
-                if !message.content.is_empty() {
+                if !message.images.is_empty() {
+                    let mut blocks: Vec<Value> = message
+                        .images
+                        .iter()
+                        .map(|image| {
+                            json!({
+                                "type": "image",
+                                "source": {
+                                    "type": "base64",
+                                    "media_type": image.media_type,
+                                    "data": image.data_base64,
+                                }
+                            })
+                        })
+                        .collect();
+                    if !message.content.is_empty() {
+                        blocks.push(json!({ "type": "text", "text": message.content }));
+                    }
+                    api_messages.push(json!({ "role": "user", "content": blocks }));
+                } else if !message.content.is_empty() {
                     api_messages.push(json!({
                         "role": "user",
                         "content": message.content,
@@ -176,7 +195,12 @@ pub struct StreamAccumulator {
 }
 
 impl StreamAccumulator {
-    pub fn apply(&mut self, value: &Value, on_delta: &mut dyn FnMut(&str)) -> Result<bool, String> {
+    pub fn apply(
+        &mut self,
+        value: &Value,
+        on_delta: &mut dyn FnMut(&str),
+        on_reasoning: &mut dyn FnMut(&str),
+    ) -> Result<bool, String> {
         match value
             .get("type")
             .and_then(Value::as_str)
@@ -195,8 +219,11 @@ impl StreamAccumulator {
                             }
                         }
                         Some("thinking") => {
-                            if let Some(text) = block.get("thinking").and_then(Value::as_str) {
+                            if let Some(text) = block.get("thinking").and_then(Value::as_str)
+                                && !text.is_empty()
+                            {
                                 self.reasoning_chars += text.chars().count();
+                                on_reasoning(text);
                             }
                         }
                         Some("tool_use") => {
@@ -250,8 +277,11 @@ impl StreamAccumulator {
                             }
                         }
                         Some("thinking_delta") => {
-                            if let Some(text) = delta.get("thinking").and_then(Value::as_str) {
+                            if let Some(text) = delta.get("thinking").and_then(Value::as_str)
+                                && !text.is_empty()
+                            {
                                 self.reasoning_chars += text.chars().count();
+                                on_reasoning(text);
                             }
                         }
                         _ => {}
@@ -310,6 +340,7 @@ impl StreamAccumulator {
             name: None,
             finish_reason: self.finish_reason,
             reasoning_chars: self.reasoning_chars,
+            images: Vec::new(),
         }
     }
 }
@@ -319,6 +350,7 @@ pub fn process_sse_line(
     raw_line: &str,
     accumulator: &mut StreamAccumulator,
     on_delta: &mut dyn FnMut(&str),
+    on_reasoning: &mut dyn FnMut(&str),
 ) -> Result<bool, String> {
     let line = raw_line.trim();
     if line.is_empty() || line.starts_with(':') {
@@ -337,11 +369,15 @@ pub fn process_sse_line(
     let Ok(value) = serde_json::from_str::<Value>(data) else {
         return Ok(false);
     };
-    accumulator.apply(&value, on_delta)
+    accumulator.apply(&value, on_delta, on_reasoning)
 }
 
 /// Parse a non-streaming Anthropic Messages API response.
-pub fn parse_non_stream(text: &str, on_delta: &mut dyn FnMut(&str)) -> Result<ChatMessage, String> {
+pub fn parse_non_stream(
+    text: &str,
+    on_delta: &mut dyn FnMut(&str),
+    on_reasoning: &mut dyn FnMut(&str),
+) -> Result<ChatMessage, String> {
     let value: Value = serde_json::from_str(text).map_err(|error| {
         format!(
             "Anthropic 响应不是有效 JSON: {error} | {}",
@@ -372,8 +408,11 @@ pub fn parse_non_stream(text: &str, on_delta: &mut dyn FnMut(&str)) -> Result<Ch
                 }
             }
             Some("thinking") => {
-                if let Some(part) = block.get("thinking").and_then(Value::as_str) {
+                if let Some(part) = block.get("thinking").and_then(Value::as_str)
+                    && !part.is_empty()
+                {
                     reasoning_chars += part.chars().count();
+                    on_reasoning(part);
                 }
             }
             Some("tool_use") => {
@@ -417,6 +456,7 @@ pub fn parse_non_stream(text: &str, on_delta: &mut dyn FnMut(&str)) -> Result<Ch
         name: None,
         finish_reason,
         reasoning_chars,
+        images: Vec::new(),
     })
 }
 
@@ -469,6 +509,7 @@ mod tests {
                 name: None,
                 finish_reason: None,
                 reasoning_chars: 0,
+                images: Vec::new(),
             },
             ChatMessage::tool("toolu_1", "ssh_execute", r#"{"stdout":"ok"}"#),
             ChatMessage::tool("toolu_2", "ssh_targets", "{}"),
@@ -505,7 +546,9 @@ mod tests {
     fn accumulates_streamed_anthropic_events() {
         let mut accumulator = StreamAccumulator::default();
         let mut deltas = String::new();
+        let mut reasoning = String::new();
         let mut on_delta = |text: &str| deltas.push_str(text);
+        let mut on_reasoning = |text: &str| reasoning.push_str(text);
         let events = [
             json!({"type":"message_start","message":{"id":"msg_1"}}),
             json!({"type":"content_block_start","index":0,"content_block":{"type":"text","text":""}}),
@@ -522,7 +565,7 @@ mod tests {
         let mut done = false;
         for event in &events {
             done = accumulator
-                .apply(event, &mut on_delta)
+                .apply(event, &mut on_delta, &mut on_reasoning)
                 .expect("apply event");
         }
         assert!(done);
@@ -539,7 +582,9 @@ mod tests {
     fn tracks_thinking_and_stop_reason_for_empty_response_diagnostics() {
         let mut accumulator = StreamAccumulator::default();
         let mut deltas = String::new();
+        let mut reasoning = String::new();
         let mut on_delta = |text: &str| deltas.push_str(text);
+        let mut on_reasoning = |text: &str| reasoning.push_str(text);
         let events = [
             json!({"type":"content_block_start","index":0,"content_block":{"type":"thinking","thinking":""}}),
             json!({"type":"content_block_delta","index":0,"delta":{"type":"thinking_delta","thinking":"先分析问题"}}),
@@ -548,13 +593,16 @@ mod tests {
             json!({"type":"message_stop"}),
         ];
         for event in &events {
-            let _ = accumulator.apply(event, &mut on_delta).expect("apply");
+            let _ = accumulator
+                .apply(event, &mut on_delta, &mut on_reasoning)
+                .expect("apply");
         }
         let message = accumulator.finish();
         assert!(message.content.is_empty());
         assert!(message.tool_calls.is_empty());
         assert_eq!(message.finish_reason.as_deref(), Some("max_tokens"));
         assert_eq!(message.reasoning_chars, 5);
+        assert_eq!(reasoning, "先分析问题");
         let error = super::super::provider::empty_response_error(
             super::super::provider::ProviderProtocol::Anthropic,
             &message,
@@ -576,10 +624,31 @@ mod tests {
         }"#;
         let mut streamed = String::new();
         let mut on_delta = |text: &str| streamed.push_str(text);
-        let message = parse_non_stream(body, &mut on_delta).expect("parse");
+        let mut on_reasoning = |_: &str| {};
+        let message = parse_non_stream(body, &mut on_delta, &mut on_reasoning).expect("parse");
         assert_eq!(streamed, "结论");
         assert_eq!(message.content, "结论");
         assert_eq!(message.tool_calls[0].id, "toolu_9");
         assert_eq!(message.tool_calls[0].arguments, r#"{"command":"id"}"#);
+    }
+
+    #[test]
+    fn converts_user_images_to_anthropic_blocks() {
+        let messages = vec![super::super::provider::ChatMessage::user_with_images(
+            "截图如下",
+            vec![super::super::provider::ChatImage {
+                media_type: "image/png".to_owned(),
+                data_base64: "iVBORw==".to_owned(),
+            }],
+        )];
+        let body = build_request_body("deepseek-v4.1-flash", 1024, &messages, &[]);
+        let blocks = body["messages"][0]["content"].as_array().expect("blocks");
+        assert_eq!(blocks.len(), 2);
+        assert_eq!(blocks[0]["type"], "image");
+        assert_eq!(blocks[0]["source"]["type"], "base64");
+        assert_eq!(blocks[0]["source"]["media_type"], "image/png");
+        assert_eq!(blocks[0]["source"]["data"], "iVBORw==");
+        assert_eq!(blocks[1]["type"], "text");
+        assert_eq!(blocks[1]["text"], "截图如下");
     }
 }

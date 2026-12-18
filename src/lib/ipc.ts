@@ -98,6 +98,7 @@ import type {
   DiffPatchApplyResult,
 } from "@/types/tools";
 import type {
+  AiAttachment,
   AiAuditRecord,
   AiChatRequest,
   AiChatStart,
@@ -378,9 +379,14 @@ function createTauriBridge(): IpcApi {
     automationRunsList: () => invoke<RunInfo[]>("automation_runs_list"),
     aiConfigGet: () => invoke<AiConfigView>("ai_config_get"),
     aiConfigSave: (config: AiConfig) => invoke<AiConfigView>("ai_config_save", { config }),
-    aiTestConnection: (provider?: AiProviderConfig | null) =>
-      invoke<string>("ai_test_connection", { provider: provider ?? null }),
+    aiTestConnection: (provider?: AiProviderConfig | null, profileId?: string | null) =>
+      invoke<string>("ai_test_connection", {
+        provider: provider ?? null,
+        profileId: profileId ?? null,
+      }),
     aiChatSend: (request: AiChatRequest) => invoke<AiChatStart>("ai_chat_send", { request }),
+    aiChatSteer: (runId: string, message: string, attachments: AiAttachment[] = []) =>
+      invoke<void>("ai_chat_steer", { runId, message, attachments }),
     aiChatStop: (runId: string) => invoke<boolean>("ai_chat_stop", { runId }),
     aiApprovalRespond: (runId: string, callId: string, approved: boolean) =>
       invoke<boolean>("ai_approval_respond", { runId, callId, approved }),

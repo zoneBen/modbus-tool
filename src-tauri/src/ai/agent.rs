@@ -10,10 +10,11 @@ use uuid::Uuid;
 use crate::event::{AppEvent, emit};
 
 use super::ApprovalBroker;
+use super::SteerQueue;
 use super::compact;
 use super::model::{
-    AiAuditInsert, AiConfig, AiDeltaEvent, AiDoneEvent, AiMessageDto, AiToolCallEvent,
-    AiToolCallRecord, AiToolResultEvent, AiUiContext, AutonomyMode, ToolRisk,
+    AiAuditInsert, AiConfig, AiDeltaEvent, AiDoneEvent, AiMessageDto, AiReasoningEvent,
+    AiToolCallEvent, AiToolCallRecord, AiToolResultEvent, AiUiContext, AutonomyMode, ToolRisk,
 };
 use super::provider::{CANCELLED, ChatMessage, ProviderClient};
 use super::redact::{safe_text, scrub, truncate_text};
@@ -33,6 +34,7 @@ pub struct RunArgs {
     pub api_key: String,
     pub inventory: AiUiContext,
     pub cancel: AiCancel,
+    pub steering: Arc<SteerQueue>,
 }
 
 pub async fn run(
@@ -41,6 +43,19 @@ pub async fn run(
     args: RunArgs,
 ) -> Result<(), String> {
     let result = execute(runtime, approvals, &args).await;
+    for pending in args.steering.force_close() {
+        if let Err(error) = runtime.store.append_message_with_attachments(
+            &args.conversation_id,
+            "user",
+            &pending.text,
+            None,
+            None,
+            None,
+            Some(pending.attachments.as_slice()),
+        ) {
+            tracing::warn!(%error, "failed to persist queued steering message");
+        }
+    }
     let (status, error) = match &result {
         Ok(()) => ("completed".to_owned(), None),
         Err(error) if error == CANCELLED || error == "已取消" => ("cancelled".to_owned(), None),
@@ -93,6 +108,7 @@ fn classify_run_error(error: &str) -> &'static str {
     } else if error.contains("超时") {
         "timeout"
     } else if error.starts_with("LLM 返回 HTTP")
+        || error.starts_with("请求 LLM 失败")
         || error.contains("返回错误")
         || error.contains("读取 LLM ")
         || error.starts_with("LLM 响应")
@@ -125,13 +141,43 @@ fn stored_to_chat(message: &AiMessageDto) -> ChatMessage {
             name: None,
             finish_reason: None,
             reasoning_chars: 0,
+            images: Vec::new(),
         },
         "tool" => ChatMessage::tool(
             message.tool_call_id.clone().unwrap_or_default(),
             message.name.clone().unwrap_or_default(),
             message.content.clone(),
         ),
-        _ => ChatMessage::user(message.content.clone()),
+        _ => {
+            let images = message
+                .attachments
+                .iter()
+                .map(|attachment| super::provider::ChatImage {
+                    media_type: attachment.media_type.clone(),
+                    data_base64: attachment.data_base64.clone(),
+                })
+                .collect::<Vec<_>>();
+            if images.is_empty() {
+                ChatMessage::user(message.content.clone())
+            } else {
+                ChatMessage::user_with_images(message.content.clone(), images)
+            }
+        }
+    }
+}
+
+fn user_chat_message(text: &str, attachments: &[super::model::AiAttachment]) -> ChatMessage {
+    let images = attachments
+        .iter()
+        .map(|attachment| super::provider::ChatImage {
+            media_type: attachment.media_type.clone(),
+            data_base64: attachment.data_base64.clone(),
+        })
+        .collect::<Vec<_>>();
+    if images.is_empty() {
+        ChatMessage::user(text.to_owned())
+    } else {
+        ChatMessage::user_with_images(text.to_owned(), images)
     }
 }
 
@@ -191,9 +237,21 @@ async fn execute(
     let openai_tools = tools::openai_tools(&args.config);
     let max_steps = args.config.max_steps.clamp(1, MAX_STEPS_HARD_CAP) as usize;
 
-    for _step in 0..max_steps {
+    for step in 0..max_steps {
         if args.cancel.is_cancelled() {
             return Err(CANCELLED.to_owned());
+        }
+        for pending in args.steering.drain() {
+            runtime.store.append_message_with_attachments(
+                &args.conversation_id,
+                "user",
+                &pending.text,
+                None,
+                None,
+                None,
+                Some(pending.attachments.as_slice()),
+            )?;
+            messages.push(user_chat_message(&pending.text, &pending.attachments));
         }
         let mut on_delta = |delta: &str| {
             if !delta.is_empty() {
@@ -207,8 +265,28 @@ async fn execute(
                 );
             }
         };
+        let step_index = step as u32;
+        let mut on_reasoning = |delta: &str| {
+            if !delta.is_empty() {
+                emit(
+                    &runtime.bus,
+                    AppEvent::AiReasoning(AiReasoningEvent {
+                        run_id: args.run_id.clone(),
+                        conversation_id: args.conversation_id.clone(),
+                        delta: delta.to_owned(),
+                        step: step_index,
+                    }),
+                );
+            }
+        };
         let response = client
-            .complete(&messages, &openai_tools, &args.cancel, &mut on_delta)
+            .complete(
+                &messages,
+                &openai_tools,
+                &args.cancel,
+                &mut on_delta,
+                &mut on_reasoning,
+            )
             .await?;
 
         if response.tool_calls.is_empty() {
@@ -219,6 +297,21 @@ async fn execute(
                     &response,
                 ));
             }
+            let mut pending = args.steering.drain();
+            if pending.is_empty() {
+                if args.steering.try_close() {
+                    runtime.store.append_message(
+                        &args.conversation_id,
+                        "assistant",
+                        &content,
+                        None,
+                        None,
+                        None,
+                    )?;
+                    return Ok(());
+                }
+                pending = args.steering.drain();
+            }
             runtime.store.append_message(
                 &args.conversation_id,
                 "assistant",
@@ -227,7 +320,29 @@ async fn execute(
                 None,
                 None,
             )?;
-            return Ok(());
+            messages.push(ChatMessage {
+                role: "assistant".to_owned(),
+                content: response.content.clone(),
+                tool_calls: Vec::new(),
+                tool_call_id: None,
+                name: None,
+                finish_reason: None,
+                reasoning_chars: 0,
+                images: Vec::new(),
+            });
+            for item in pending {
+                runtime.store.append_message_with_attachments(
+                    &args.conversation_id,
+                    "user",
+                    &item.text,
+                    None,
+                    None,
+                    None,
+                    Some(item.attachments.as_slice()),
+                )?;
+                messages.push(user_chat_message(&item.text, &item.attachments));
+            }
+            continue;
         }
 
         let records: Vec<AiToolCallRecord> = response
@@ -263,6 +378,7 @@ async fn execute(
             name: None,
             finish_reason: None,
             reasoning_chars: 0,
+            images: Vec::new(),
         });
 
         for call in &response.tool_calls {
@@ -799,6 +915,7 @@ mod tests {
             api_key: String::new(),
             inventory: AiUiContext::default(),
             cancel: AiCancel::new(),
+            steering: Arc::new(SteerQueue::default()),
         }
     }
 

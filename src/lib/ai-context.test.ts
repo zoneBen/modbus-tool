@@ -1,5 +1,10 @@
 import { describe, expect, it } from "vitest";
-import { buildAiContext, normalizeAiConfig, type AiContextSources } from "./ai-context";
+import {
+  buildAiContext,
+  normalizeAiConfig,
+  profileSecretKey,
+  type AiContextSources,
+} from "./ai-context";
 import { DEFAULT_AI_CONFIG } from "@/types/ai";
 
 function sources(): AiContextSources {
@@ -131,5 +136,72 @@ describe("normalizeAiConfig", () => {
     expect(normalized.autonomy).toBe("full");
     expect(normalized.maxSteps).toBe(100);
     expect(normalizeAiConfig({ autonomy: "weird" as never }).autonomy).toBe("confirm");
+  });
+
+  it("migrates a legacy single provider into the default profile", () => {
+    const normalized = normalizeAiConfig({
+      provider: {
+        protocol: "anthropic",
+        baseUrl: "https://opencode.ai/inference/go",
+        model: "deepseek-v4.1-flash",
+        timeoutMs: 300000,
+        maxTokens: 16384,
+      },
+    });
+    expect(normalized.profiles).toHaveLength(1);
+    expect(normalized.activeProfileId).toBe("default");
+    expect(normalized.profiles[0].provider.protocol).toBe("anthropic");
+    expect(normalized.provider.model).toBe("deepseek-v4.1-flash");
+  });
+
+  it("keeps multiple profiles and mirrors the active one", () => {
+    const normalized = normalizeAiConfig({
+      profiles: [
+        {
+          id: "default",
+          name: "DeepSeek",
+          provider: {
+            protocol: "openai",
+            baseUrl: "https://api.deepseek.com",
+            model: "deepseek-chat",
+            timeoutMs: 120000,
+            maxTokens: null,
+          },
+        },
+        {
+          id: "open code!",
+          name: " OpenCode ",
+          provider: {
+            protocol: "anthropic",
+            baseUrl: "https://opencode.ai/inference/go",
+            model: "deepseek-v4.1-flash",
+            timeoutMs: 300000,
+            maxTokens: 16384,
+          },
+        },
+      ],
+      activeProfileId: "open-code-",
+    });
+    expect(normalized.profiles).toHaveLength(2);
+    expect(normalized.profiles[1]).toMatchObject({ id: "open-code-", name: "OpenCode" });
+    expect(normalized.activeProfileId).toBe("open-code-");
+    expect(normalized.provider.model).toBe("deepseek-v4.1-flash");
+    const fallback = normalizeAiConfig({
+      profiles: normalized.profiles,
+      activeProfileId: "missing",
+    });
+    expect(fallback.activeProfileId).toBe("default");
+    expect(fallback.provider.model).toBe("deepseek-chat");
+    const active = normalizeAiConfig({
+      profiles: normalized.profiles,
+      activeProfileId: "open-code-",
+    });
+    expect(active.provider.protocol).toBe("anthropic");
+    expect(active.provider.maxTokens).toBe(16384);
+  });
+
+  it("derives per-profile secret keys with legacy default fallback", () => {
+    expect(profileSecretKey("default")).toBe("ai.provider.apiKey");
+    expect(profileSecretKey("opencode")).toBe("ai.provider.opencode.apiKey");
   });
 });

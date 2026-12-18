@@ -21,11 +21,19 @@ export interface AiCapabilities {
   fileserver: boolean;
 }
 
+export interface AiProviderProfile {
+  id: string;
+  name: string;
+  provider: AiProviderConfig;
+}
+
 export interface AiConfig {
   enabled: boolean;
   mcpEnabled: boolean;
   autonomy: AutonomyMode;
   provider: AiProviderConfig;
+  profiles: AiProviderProfile[];
+  activeProfileId: string;
   capabilities: AiCapabilities;
   maxSteps: number;
   skillsFromCwd: boolean;
@@ -37,6 +45,13 @@ export interface AiConfig {
 export interface AiConfigView {
   config: AiConfig;
   apiKeyConfigured: boolean;
+  apiKeysConfigured?: Record<string, boolean>;
+}
+
+export interface AiAttachment {
+  name?: string;
+  mediaType: string;
+  dataBase64: string;
 }
 
 export interface AiSshProfileRef {
@@ -109,6 +124,7 @@ export interface AiUiContext {
 export interface AiChatRequest {
   conversationId: string | null;
   message: string;
+  attachments?: AiAttachment[];
   context: AiUiContext;
 }
 
@@ -131,6 +147,7 @@ export interface AiMessageDto {
   toolCalls?: AiToolCallRecord[];
   toolCallId?: string | null;
   name?: string | null;
+  attachments?: AiAttachment[];
   createdAtMs: number;
 }
 
@@ -206,6 +223,13 @@ export interface AiDeltaEvent {
   delta: string;
 }
 
+export interface AiReasoningEvent {
+  runId: string;
+  conversationId: string;
+  delta: string;
+  step: number;
+}
+
 export interface AiToolCallEvent {
   runId: string;
   conversationId: string;
@@ -238,17 +262,21 @@ export interface AiDoneEvent {
   error: string | null;
 }
 
+export const DEFAULT_AI_PROVIDER: AiProviderConfig = {
+  protocol: "openai",
+  baseUrl: "https://api.deepseek.com",
+  model: "deepseek-chat",
+  timeoutMs: 120_000,
+  maxTokens: null,
+};
+
 export const DEFAULT_AI_CONFIG: AiConfig = {
   enabled: false,
   mcpEnabled: false,
   autonomy: "confirm",
-  provider: {
-    protocol: "openai",
-    baseUrl: "https://api.deepseek.com",
-    model: "deepseek-chat",
-    timeoutMs: 120_000,
-    maxTokens: null,
-  },
+  provider: { ...DEFAULT_AI_PROVIDER },
+  profiles: [{ id: "default", name: "默认配置", provider: { ...DEFAULT_AI_PROVIDER } }],
+  activeProfileId: "default",
   capabilities: {
     workspace: true,
     scans: true,

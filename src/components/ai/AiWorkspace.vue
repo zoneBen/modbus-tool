@@ -3,8 +3,10 @@ import {
   Archive,
   Bot,
   Bug,
+  ChevronDown,
   Copy,
   FileText,
+  ImagePlus,
   Loader2,
   MessageSquare,
   Minimize2,
@@ -15,6 +17,7 @@ import {
   Sparkles,
   Square,
   Trash2,
+  X,
 } from "@lucide/vue";
 import { computed, nextTick, onMounted, ref, watch } from "vue";
 import { useI18n } from "vue-i18n";
@@ -35,6 +38,15 @@ import {
   AlertDialogTitle,
 } from "@/components/ui/alert-dialog";
 import { Button } from "@/components/ui/button";
+import {
+  MAX_AI_ATTACHMENTS,
+  attachmentDataUrl,
+  createPendingImage,
+  toAiAttachment,
+  validateImageCandidate,
+  type AiPendingImage,
+  type ImageValidationError,
+} from "@/lib/ai-attachments";
 import { formatAiError } from "@/lib/ai-context";
 import { copyText } from "@/lib/clipboard";
 import { useAiStore, type LiveToolCall } from "@/stores/ai";
@@ -55,6 +67,8 @@ type CardStatus = "running" | "ok" | "error" | "denied" | "awaiting_approval";
 
 const activeTab = ref<WorkspaceTab>("chat");
 const inputText = ref("");
+const pendingImages = ref<AiPendingImage[]>([]);
+const imageInput = ref<HTMLInputElement | null>(null);
 const scrollEl = ref<HTMLElement | null>(null);
 const deleteTarget = ref<AiConversationSummary | null>(null);
 
@@ -74,7 +88,13 @@ const fullAutonomy = computed(() => ai.config.autonomy === "full");
 const aiDisabled = computed(() => ai.configLoaded && !ai.config.enabled);
 
 const canSend = computed(
-  () => Boolean(inputText.value.trim()) && !ai.activeRunId && ai.config.enabled,
+  () => (Boolean(inputText.value.trim()) || pendingImages.value.length > 0) && ai.config.enabled,
+);
+
+const activeReasoning = computed(() => ai.reasoningBlocks.some((block) => block.active));
+
+const inputPlaceholder = computed(() =>
+  ai.activeRunId ? t("ai.inputPlaceholderRunning") : t("ai.inputPlaceholder"),
 );
 
 function scrollToBottom(): void {
@@ -85,7 +105,15 @@ function scrollToBottom(): void {
 }
 
 watch(
-  () => [ai.messages.length, ai.streamingText, ai.liveToolCalls.length, ai.runStatus],
+  () => [
+    ai.messages.length,
+    ai.streamingText,
+    ai.liveToolCalls.length,
+    ai.runStatus,
+    ai.reasoningBlocks
+      .map((block) => `${block.step}:${block.text.length}:${block.active}:${block.collapsed}`)
+      .join("|"),
+  ],
   () => scrollToBottom(),
 );
 
@@ -124,14 +152,88 @@ function isVisibleMessage(message: AiMessageDto): boolean {
   return true;
 }
 
+function showImageError(code: ImageValidationError): void {
+  const key =
+    code === "too_large"
+      ? "ai.imageTooLarge"
+      : code === "limit"
+        ? "ai.imageLimit"
+        : "ai.imageUnsupported";
+  toast.error(t(key));
+}
+
+async function addImageFiles(files: File[]): Promise<void> {
+  const accepted: File[] = [];
+  for (const file of files) {
+    const result = validateImageCandidate(file, pendingImages.value.length + accepted.length);
+    if (result === "ok") {
+      accepted.push(file);
+    } else {
+      showImageError(result);
+      if (result === "limit") break;
+    }
+  }
+  if (!accepted.length) return;
+  const created: AiPendingImage[] = [];
+  for (const [index, file] of accepted.entries()) {
+    try {
+      created.push(
+        await createPendingImage(
+          file,
+          `img-${Date.now()}-${index}-${Math.random().toString(36).slice(2, 8)}`,
+        ),
+      );
+    } catch (error: unknown) {
+      toast.error(t("ai.imageUnsupported"), { description: formatAiError(error) });
+    }
+  }
+  if (created.length) {
+    pendingImages.value = [...pendingImages.value, ...created].slice(0, MAX_AI_ATTACHMENTS);
+  }
+}
+
+function onPaste(event: ClipboardEvent): void {
+  const clipboard = event.clipboardData;
+  if (!clipboard) return;
+  const files: File[] = [];
+  for (const item of Array.from(clipboard.items ?? [])) {
+    if (item.kind === "file" && item.type.startsWith("image/")) {
+      const file = item.getAsFile();
+      if (file) files.push(file);
+    }
+  }
+  if (!files.length) return;
+  event.preventDefault();
+  void addImageFiles(files);
+}
+
+function onImageInputChange(event: Event): void {
+  const input = event.target as HTMLInputElement | null;
+  const files = input?.files ? Array.from(input.files) : [];
+  if (input) input.value = "";
+  if (files.length) void addImageFiles(files);
+}
+
+function openImagePicker(): void {
+  imageInput.value?.click();
+}
+
+function removePendingImage(id: string): void {
+  pendingImages.value = pendingImages.value.filter((image) => image.id !== id);
+}
+
 async function send(): Promise<void> {
   if (!canSend.value) return;
-  const text = inputText.value;
+  const text = inputText.value.trim();
+  const attachments = pendingImages.value.map(toAiAttachment);
+  const pendingSnapshot = pendingImages.value;
   inputText.value = "";
+  pendingImages.value = [];
   try {
-    await ai.sendMessage(text);
+    await ai.sendMessage(text, attachments);
   } catch (error: unknown) {
     inputText.value = text;
+    pendingImages.value = pendingSnapshot;
     toast.error(t("ai.sendFailed"), { description: formatAiError(error) });
   }
 }
@@ -364,9 +466,26 @@ onMounted(() => {
                     </div>
                     <div
                       v-else-if="message.role === 'user'"
-                      class="ml-auto max-w-[86%] whitespace-pre-wrap break-words rounded-2xl rounded-br-md border border-signal/20 bg-signal/10 px-3.5 py-2 text-[12.5px] leading-relaxed text-foreground"
+                      class="ml-auto flex max-w-[86%] flex-col items-end gap-1.5"
                     >
-                      {{ message.content }}
+                      <div
+                        v-if="message.attachments?.length"
+                        class="flex flex-wrap justify-end gap-1.5"
+                      >
+                        <img
+                          v-for="(attachment, index) in message.attachments"
+                          :key="`${message.id}-image-${index}`"
+                          :src="attachmentDataUrl(attachment)"
+                          :alt="attachment.name || 'image'"
+                          class="max-h-40 max-w-[220px] rounded-xl border border-hairline object-contain"
+                        />
+                      </div>
+                      <div
+                        v-if="message.content"
+                        class="whitespace-pre-wrap break-words rounded-2xl rounded-br-md border border-signal/20 bg-signal/10 px-3.5 py-2 text-[12.5px] leading-relaxed text-foreground"
+                      >
+                        {{ message.content }}
+                      </div>
                     </div>
                     <div
                       v-else-if="message.role === 'assistant'"
@@ -383,6 +502,44 @@ onMounted(() => {
                     />
                   </div>
                 </template>
+
+                <div
+                  v-for="block in ai.reasoningBlocks"
+                  :key="`reasoning-${block.step}`"
+                  class="flex"
+                >
+                  <div
+                    class="w-full max-w-[92%] overflow-hidden rounded-xl border border-hairline bg-overlay-1"
+                  >
+                    <button
+                      type="button"
+                      class="flex w-full items-center gap-2 px-3 py-2 text-left transition-colors hover:bg-overlay-2"
+                      :aria-expanded="!block.collapsed"
+                      @click="ai.toggleThinkingStep(block.step)"
+                    >
+                      <Loader2
+                        v-if="block.active"
+                        class="size-3.5 shrink-0 animate-spin text-signal"
+                      />
+                      <Sparkles v-else class="size-3.5 shrink-0 text-muted-foreground" />
+                      <span
+                        class="text-[11px] font-medium"
+                        :class="block.active ? 'text-signal' : 'text-muted-foreground'"
+                      >
+                        {{ block.active ? t("ai.thinkingActive") : t("ai.thinkingDone") }}
+                      </span>
+                      <ChevronDown
+                        class="ml-auto size-3.5 shrink-0 text-muted-foreground transition-transform"
+                        :class="{ 'rotate-180': !block.collapsed }"
+                      />
+                    </button>
+                    <div v-if="!block.collapsed" class="border-t border-hairline px-3 py-2">
+                      <pre
+                        class="scrollbar-thin max-h-[220px] overflow-auto whitespace-pre-wrap break-words font-sans text-[11.5px] leading-relaxed text-muted-foreground"
+                        >{{ block.text }}</pre>
+                    </div>
+                  </div>
+                </div>
 
                 <template v-if="ai.activeRunId">
                   <ToolCallCard
@@ -407,7 +564,7 @@ onMounted(() => {
                     </div>
                   </div>
                   <div
-                    v-else-if="!ai.liveToolCalls.length"
+                    v-else-if="!ai.liveToolCalls.length && !activeReasoning"
                     class="flex items-center gap-2 text-[11.5px] text-muted-foreground"
                   >
                     <Loader2 class="size-3.5 animate-spin" />
@@ -456,7 +613,28 @@ onMounted(() => {
             </div>
 
             <div class="shrink-0 border-t border-hairline bg-overlay-1 px-4 py-3">
-              <div class="mx-auto mb-1.5 flex w-full max-w-[860px] items-center justify-end">
+              <div
+                class="mx-auto mb-1.5 flex w-full max-w-[860px] items-center justify-end gap-1.5"
+              >
+                <input
+                  ref="imageInput"
+                  type="file"
+                  accept="image/png,image/jpeg,image/webp,image/gif"
+                  multiple
+                  class="hidden"
+                  @change="onImageInputChange"
+                />
+                <Button
+                  v-if="!aiDisabled"
+                  variant="ghost"
+                  size="sm"
+                  class="h-6 gap-1 px-1.5 text-[10.5px] text-muted-foreground"
+                  :disabled="pendingImages.length >= MAX_AI_ATTACHMENTS"
+                  @click="openImagePicker"
+                >
+                  <ImagePlus class="size-3" />
+                  {{ t("ai.addImage") }}
+                </Button>
                 <Button
                   v-if="ai.activeConversationId && !aiDisabled"
                   variant="ghost"
@@ -469,14 +647,36 @@ onMounted(() => {
                   {{ ai.compacting ? t("ai.compacting") : t("ai.compactContext") }}
                 </Button>
               </div>
+              <div
+                v-if="pendingImages.length"
+                class="mx-auto mb-1.5 flex w-full max-w-[860px] flex-wrap gap-2"
+              >
+                <div v-for="image in pendingImages" :key="image.id" class="relative">
+                  <img
+                    :src="image.dataUrl"
+                    :alt="image.name || 'image'"
+                    class="h-16 w-16 rounded-lg border border-hairline object-cover"
+                  />
+                  <button
+                    type="button"
+                    class="absolute -right-1.5 -top-1.5 flex size-5 items-center justify-center rounded-full border border-hairline-strong bg-overlay-3 text-foreground shadow-sm transition-colors hover:bg-error/20 hover:text-error"
+                    :title="t('ai.removeImage')"
+                    :aria-label="t('ai.removeImage')"
+                    @click="removePendingImage(image.id)"
+                  >
+                    <X class="size-3" />
+                  </button>
+                </div>
+              </div>
               <div class="mx-auto flex w-full max-w-[860px] items-end gap-2">
                 <textarea
                   v-model="inputText"
                   rows="2"
                   class="scrollbar-thin min-h-[46px] max-h-[160px] flex-1 resize-none rounded-xl border border-hairline-strong bg-well px-3 py-2.5 text-[12.5px] leading-relaxed text-foreground outline-none transition-colors placeholder:text-muted-foreground focus:border-signal/40 focus:ring-2 focus:ring-signal/10 disabled:cursor-not-allowed disabled:opacity-50"
-                  :placeholder="t('ai.inputPlaceholder')"
+                  :placeholder="inputPlaceholder"
                   :disabled="aiDisabled"
                   @keydown="handleKeydown"
+                  @paste="onPaste"
                 />
                 <Button
                   v-if="ai.activeRunId"
@@ -489,14 +689,13 @@ onMounted(() => {
                   {{ t("ai.stop") }}
                 </Button>
                 <Button
-                  v-else
                   size="sm"
                   class="h-9 shrink-0 gap-1.5 px-3 text-[12px]"
                   :disabled="!canSend"
                   @click="send"
                 >
                   <Send class="size-3.5" />
-                  {{ t("ai.send") }}
+                  {{ ai.activeRunId ? t("ai.insert") : t("ai.send") }}
                 </Button>
               </div>
             </div>

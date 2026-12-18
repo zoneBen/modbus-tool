@@ -25,8 +25,8 @@ use crate::tools::model::{ToolErrorDto, ToolResult};
 use crate::tools::secrets;
 
 use model::{
-    AiAuditInsert, AiAuditRecord, AiChatRequest, AiChatStart, AiCompactResult, AiConfig,
-    AiConfigView, AiConversationDetail, AiConversationSummary, AiDiagnosticRecord,
+    AiAttachment, AiAuditInsert, AiAuditRecord, AiChatRequest, AiChatStart, AiCompactResult,
+    AiConfig, AiConfigView, AiConversationDetail, AiConversationSummary, AiDiagnosticRecord,
     AiProviderConfig, AiReportDetail, AiReportSummary, AiUiContext, AutonomyMode, SECRET_API_KEY,
 };
 use runtime::{AiCancel, AiRuntime, ToolCallCtx};
@@ -40,10 +40,12 @@ fn ai_dir(app_data_dir: &Path) -> PathBuf {
 
 pub fn load_config(app_data_dir: &Path) -> AiConfig {
     let path = ai_dir(app_data_dir).join(CONFIG_FILE);
-    std::fs::read_to_string(path)
+    let mut config = std::fs::read_to_string(path)
         .ok()
         .and_then(|text| serde_json::from_str::<AiConfig>(&text).ok())
-        .unwrap_or_default()
+        .unwrap_or_default();
+    config.normalize_profiles();
+    config
 }
 
 pub fn save_config_file(app_data_dir: &Path, config: &AiConfig) -> Result<(), String> {
@@ -51,23 +53,43 @@ pub fn save_config_file(app_data_dir: &Path, config: &AiConfig) -> Result<(), St
     std::fs::create_dir_all(&dir).map_err(|error| format!("创建 AI 配置目录失败: {error}"))?;
     let path = dir.join(CONFIG_FILE);
     let temp = dir.join(".config.json.tmp");
-    let bytes = serde_json::to_vec_pretty(config)
+    let mut config = config.clone();
+    config.normalize_profiles();
+    let bytes = serde_json::to_vec_pretty(&config)
         .map_err(|error| format!("序列化 AI 配置失败: {error}"))?;
     std::fs::write(&temp, bytes).map_err(|error| format!("写入 AI 配置失败: {error}"))?;
     std::fs::rename(&temp, &path).map_err(|error| format!("保存 AI 配置失败: {error}"))?;
     Ok(())
 }
 
+pub fn secret_key_for_profile(profile_id: &str) -> String {
+    if profile_id == model::DEFAULT_PROFILE_ID {
+        SECRET_API_KEY.to_owned()
+    } else {
+        format!("ai.provider.{profile_id}.apiKey")
+    }
+}
+
 fn config_view(app_data_dir: &Path) -> AiConfigView {
     let config = load_config(app_data_dir);
-    let api_key_configured = secrets::load(app_data_dir, SECRET_API_KEY)
-        .ok()
-        .flatten()
-        .map(|value| !value.trim().is_empty())
+    let mut api_keys_configured = HashMap::new();
+    for profile in &config.profiles {
+        let key = secret_key_for_profile(&profile.id);
+        let configured = secrets::load(app_data_dir, &key)
+            .ok()
+            .flatten()
+            .map(|value| !value.trim().is_empty())
+            .unwrap_or(false);
+        api_keys_configured.insert(profile.id.clone(), configured);
+    }
+    let api_key_configured = api_keys_configured
+        .get(config.active_profile_id())
+        .copied()
         .unwrap_or(false);
     AiConfigView {
         config,
         api_key_configured,
+        api_keys_configured,
     }
 }
 
@@ -108,10 +130,117 @@ impl ApprovalBroker {
     }
 }
 
+const MAX_ATTACHMENTS: usize = 4;
+const MAX_ATTACHMENT_BYTES: usize = 4 * 1024 * 1024;
+
+fn validate_attachments(input: Vec<AiAttachment>) -> Result<Vec<AiAttachment>, String> {
+    if input.len() > MAX_ATTACHMENTS {
+        return Err(format!("最多附加 {MAX_ATTACHMENTS} 张图片"));
+    }
+    let mut cleaned = Vec::with_capacity(input.len());
+    for attachment in input {
+        let media_type = attachment.media_type.trim().to_ascii_lowercase();
+        if !matches!(
+            media_type.as_str(),
+            "image/png" | "image/jpeg" | "image/webp" | "image/gif"
+        ) {
+            return Err(format!("不支持的图片类型: {}", attachment.media_type));
+        }
+        let data = attachment.data_base64.trim().to_owned();
+        if data.is_empty() {
+            return Err("图片数据为空".to_owned());
+        }
+        if data.len() > MAX_ATTACHMENT_BYTES * 2 {
+            return Err("图片过大，单张不能超过 4MB".to_owned());
+        }
+        let decoded = base64::Engine::decode(&base64::engine::general_purpose::STANDARD, &data)
+            .map_err(|_| "图片 base64 数据无效".to_owned())?;
+        if decoded.len() > MAX_ATTACHMENT_BYTES {
+            return Err("图片过大，单张不能超过 4MB".to_owned());
+        }
+        let name = attachment.name.trim().chars().take(80).collect::<String>();
+        cleaned.push(AiAttachment {
+            name,
+            media_type,
+            data_base64: data,
+        });
+    }
+    Ok(cleaned)
+}
+
+#[derive(Debug, Clone)]
+pub struct PendingUserInput {
+    pub text: String,
+    pub attachments: Vec<AiAttachment>,
+}
+
+#[derive(Default)]
+struct SteerState {
+    pending: Vec<PendingUserInput>,
+    closed: bool,
+}
+
+/// Queue of follow-up user messages injected into a running agent loop.
+#[derive(Default)]
+pub struct SteerQueue {
+    state: Mutex<SteerState>,
+}
+
+impl SteerQueue {
+    pub fn push(&self, input: PendingUserInput) -> bool {
+        let mut state = self
+            .state
+            .lock()
+            .unwrap_or_else(|poison| poison.into_inner());
+        if state.closed {
+            return false;
+        }
+        state.pending.push(input);
+        true
+    }
+
+    pub fn drain(&self) -> Vec<PendingUserInput> {
+        let mut state = self
+            .state
+            .lock()
+            .unwrap_or_else(|poison| poison.into_inner());
+        std::mem::take(&mut state.pending)
+    }
+
+    /// Atomically closes the queue when empty. Returns false if a message
+    /// arrived concurrently, so the caller should drain and keep running.
+    pub fn try_close(&self) -> bool {
+        let mut state = self
+            .state
+            .lock()
+            .unwrap_or_else(|poison| poison.into_inner());
+        if !state.pending.is_empty() {
+            return false;
+        }
+        state.closed = true;
+        true
+    }
+
+    pub fn force_close(&self) -> Vec<PendingUserInput> {
+        let mut state = self
+            .state
+            .lock()
+            .unwrap_or_else(|poison| poison.into_inner());
+        state.closed = true;
+        std::mem::take(&mut state.pending)
+    }
+}
+
+#[derive(Clone)]
+struct RunControl {
+    cancel: AiCancel,
+    steering: Arc<SteerQueue>,
+}
+
 pub struct AiManager {
     pub runtime: AiRuntime,
     approvals: Arc<ApprovalBroker>,
-    runs: Mutex<HashMap<String, AiCancel>>,
+    runs: Mutex<HashMap<String, RunControl>>,
 }
 
 impl AiManager {
@@ -123,11 +252,16 @@ impl AiManager {
         }
     }
 
-    fn api_key(&self) -> String {
-        secrets::load(&self.runtime.app_data_dir, SECRET_API_KEY)
+    fn api_key_for_profile(&self, profile_id: &str) -> String {
+        let key = secret_key_for_profile(profile_id);
+        secrets::load(&self.runtime.app_data_dir, &key)
             .ok()
             .flatten()
             .unwrap_or_default()
+    }
+
+    fn api_key(&self, config: &AiConfig) -> String {
+        self.api_key_for_profile(config.active_profile_id())
     }
 
     pub fn send_chat(self: &Arc<Self>, request: AiChatRequest) -> Result<AiChatStart, String> {
@@ -139,7 +273,8 @@ impl AiManager {
             return Err("请先在 设置 → AI 助手 中填写 Base URL 与模型名称".to_owned());
         }
         let message = request.message.trim().to_owned();
-        if message.is_empty() {
+        let attachments = validate_attachments(request.attachments)?;
+        if message.is_empty() && attachments.is_empty() {
             return Err("消息不能为空".to_owned());
         }
         let conversation_id = match request
@@ -154,26 +289,45 @@ impl AiManager {
                 id
             }
             None => {
-                let title: String = message.chars().take(32).collect();
+                let title: String = if message.is_empty() {
+                    "图片消息".to_owned()
+                } else {
+                    message.chars().take(32).collect()
+                };
                 self.runtime.store.create_conversation(&title)?
             }
         };
-        self.runtime
-            .store
-            .append_message(&conversation_id, "user", &message, None, None, None)?;
+        self.runtime.store.append_message_with_attachments(
+            &conversation_id,
+            "user",
+            &message,
+            None,
+            None,
+            None,
+            Some(attachments.as_slice()),
+        )?;
         let run_id = uuid::Uuid::new_v4().to_string();
         let cancel = AiCancel::new();
+        let steering = Arc::new(SteerQueue::default());
         self.runs
             .lock()
             .unwrap_or_else(|poison| poison.into_inner())
-            .insert(run_id.clone(), cancel.clone());
+            .insert(
+                run_id.clone(),
+                RunControl {
+                    cancel: cancel.clone(),
+                    steering: steering.clone(),
+                },
+            );
+        let api_key = self.api_key(&config);
         let args = agent::RunArgs {
             run_id: run_id.clone(),
             conversation_id: conversation_id.clone(),
             config,
-            api_key: self.api_key(),
+            api_key,
             inventory: request.context,
             cancel,
+            steering,
         };
         let runtime = self.runtime.clone();
         let approvals = self.approvals.clone();
@@ -192,31 +346,60 @@ impl AiManager {
     }
 
     pub fn stop(&self, run_id: &str) -> bool {
-        let cancel = self
+        let control = self
             .runs
             .lock()
             .unwrap_or_else(|poison| poison.into_inner())
             .get(run_id)
             .cloned();
-        match cancel {
-            Some(cancel) => {
-                cancel.cancel();
+        match control {
+            Some(control) => {
+                control.cancel.cancel();
                 true
             }
             None => false,
         }
     }
 
+    /// Queue a follow-up user message for a running conversation. The agent
+    /// drains the queue before its next model call or before finalizing.
+    pub fn steer(
+        &self,
+        run_id: &str,
+        message: String,
+        attachments: Vec<AiAttachment>,
+    ) -> Result<(), String> {
+        let text = message.trim().to_owned();
+        let attachments = validate_attachments(attachments)?;
+        if text.is_empty() && attachments.is_empty() {
+            return Err("消息不能为空".to_owned());
+        }
+        let control = self
+            .runs
+            .lock()
+            .unwrap_or_else(|poison| poison.into_inner())
+            .get(run_id)
+            .cloned()
+            .ok_or_else(|| "当前没有正在运行的对话，请重新发送消息".to_owned())?;
+        if !control
+            .steering
+            .push(PendingUserInput { text, attachments })
+        {
+            return Err("当前对话正在结束，请等待完成后重新发送消息".to_owned());
+        }
+        Ok(())
+    }
+
     pub fn stop_all(&self) {
-        let runs: Vec<AiCancel> = self
+        let runs: Vec<RunControl> = self
             .runs
             .lock()
             .unwrap_or_else(|poison| poison.into_inner())
             .drain()
-            .map(|(_, cancel)| cancel)
+            .map(|(_, control)| control)
             .collect();
-        for cancel in runs {
-            cancel.cancel();
+        for control in runs {
+            control.cancel.cancel();
         }
     }
 
@@ -239,8 +422,9 @@ impl AiManager {
             return Err("会话不存在或已删除".to_owned());
         }
         let config = load_config(&self.runtime.app_data_dir);
-        let client = provider::ProviderClient::from_config(&config.provider, self.api_key())?
-            .with_session_id(format!("{conversation_id}:compact"));
+        let client =
+            provider::ProviderClient::from_config(&config.provider, self.api_key(&config))?
+                .with_session_id(format!("{conversation_id}:compact"));
         let cancel = AiCancel::new();
         let active = self
             .runtime
@@ -269,17 +453,26 @@ impl AiManager {
     pub async fn test_connection(
         &self,
         provider_override: Option<AiProviderConfig>,
+        profile_id: Option<String>,
     ) -> Result<String, String> {
         let config = load_config(&self.runtime.app_data_dir);
-        let provider = provider_override.unwrap_or(config.provider);
-        let client = provider::ProviderClient::from_config(&provider, self.api_key())?;
+        let provider = provider_override.unwrap_or_else(|| config.provider.clone());
+        let profile_id = profile_id
+            .map(|id| id.trim().to_owned())
+            .filter(|id| !id.is_empty())
+            .unwrap_or_else(|| config.active_profile_id().to_owned());
+        let client = provider::ProviderClient::from_config(
+            &provider,
+            self.api_key_for_profile(&profile_id),
+        )?;
         let messages = vec![provider::ChatMessage::user(
             "Reply with the single word: ok",
         )];
         let cancel = AiCancel::new();
         let mut on_delta = |_: &str| {};
+        let mut on_reasoning = |_: &str| {};
         let reply = client
-            .complete(&messages, &[], &cancel, &mut on_delta)
+            .complete(&messages, &[], &cancel, &mut on_delta, &mut on_reasoning)
             .await?;
         if reply.content.trim().is_empty() {
             Ok("连接成功".to_owned())
@@ -399,10 +592,11 @@ pub fn ai_config_save(app: AppHandle, config: AiConfig) -> ToolResult<AiConfigVi
 pub async fn ai_test_connection(
     manager: State<'_, Arc<AiManager>>,
     provider: Option<AiProviderConfig>,
+    profile_id: Option<String>,
 ) -> ToolResult<String> {
     manager
         .inner()
-        .test_connection(provider)
+        .test_connection(provider, profile_id)
         .await
         .map_err(ai_error)
 }
@@ -419,6 +613,18 @@ pub fn ai_chat_send(
 #[tauri::command]
 pub fn ai_chat_stop(manager: State<'_, Arc<AiManager>>, run_id: String) -> bool {
     manager.stop(&run_id)
+}
+
+#[tauri::command]
+pub fn ai_chat_steer(
+    manager: State<'_, Arc<AiManager>>,
+    run_id: String,
+    message: String,
+    attachments: Option<Vec<AiAttachment>>,
+) -> ToolResult<()> {
+    manager
+        .steer(&run_id, message, attachments.unwrap_or_default())
+        .map_err(ai_error)
 }
 
 #[tauri::command]
@@ -562,5 +768,109 @@ mod tests {
         assert!(config.skills_dir.is_empty());
         assert!(config.auto_compact);
         assert_eq!(config.auto_compact_chars, 200_000);
+    }
+
+    #[test]
+    fn normalizes_multiple_provider_profiles_and_mirrors_active() {
+        let mut config = AiConfig {
+            profiles: vec![
+                model::AiProviderProfile {
+                    id: "default".to_owned(),
+                    name: "DeepSeek".to_owned(),
+                    provider: AiProviderConfig {
+                        protocol: "openai".to_owned(),
+                        base_url: "https://api.deepseek.com".to_owned(),
+                        model: "deepseek-chat".to_owned(),
+                        ..Default::default()
+                    },
+                },
+                model::AiProviderProfile {
+                    id: "open code!".to_owned(),
+                    name: "  ".to_owned(),
+                    provider: AiProviderConfig {
+                        protocol: "anthropic".to_owned(),
+                        base_url: "https://opencode.ai/inference/go".to_owned(),
+                        model: "deepseek-v4.1-flash".to_owned(),
+                        ..Default::default()
+                    },
+                },
+            ],
+            active_profile_id: "open-code-".to_owned(),
+            ..Default::default()
+        };
+        config.normalize_profiles();
+        assert_eq!(config.profiles.len(), 2);
+        assert_eq!(config.profiles[1].id, "open-code-");
+        assert_eq!(config.profiles[1].name, "配置 2");
+        assert_eq!(config.active_profile_id, "open-code-");
+        assert_eq!(config.provider.protocol, "anthropic");
+        assert_eq!(config.provider.model, "deepseek-v4.1-flash");
+        let dir = tempfile::tempdir().expect("tempdir");
+        save_config_file(dir.path(), &config).expect("save");
+        let loaded = load_config(dir.path());
+        assert_eq!(loaded.profiles.len(), 2);
+        assert_eq!(loaded.provider.base_url, "https://opencode.ai/inference/go");
+        assert_eq!(secret_key_for_profile("default"), model::SECRET_API_KEY);
+        assert_eq!(
+            secret_key_for_profile("open-code-"),
+            "ai.provider.open-code-.apiKey"
+        );
+    }
+
+    #[test]
+    fn validates_attachment_limits_and_payloads() {
+        let valid = AiAttachment {
+            name: " shot.png ".to_owned(),
+            media_type: " IMAGE/PNG ".to_owned(),
+            data_base64: "iVBORw==".to_owned(),
+        };
+        let cleaned = validate_attachments(vec![valid.clone()]).expect("valid");
+        assert_eq!(cleaned.len(), 1);
+        assert_eq!(cleaned[0].name, "shot.png");
+        assert_eq!(cleaned[0].media_type, "image/png");
+        assert!(
+            validate_attachments(vec![AiAttachment {
+                media_type: "image/svg+xml".to_owned(),
+                data_base64: "abc".to_owned(),
+                ..Default::default()
+            }])
+            .is_err()
+        );
+        assert!(
+            validate_attachments(vec![AiAttachment {
+                media_type: "image/png".to_owned(),
+                data_base64: "not-base64!!".to_owned(),
+                ..Default::default()
+            }])
+            .is_err()
+        );
+        assert!(validate_attachments(vec![valid; 5]).is_err());
+    }
+
+    #[test]
+    fn steer_queue_drains_and_rejects_after_close() {
+        let queue = SteerQueue::default();
+        assert!(queue.push(PendingUserInput {
+            text: "补充说明".to_owned(),
+            attachments: Vec::new(),
+        }));
+        let drained = queue.drain();
+        assert_eq!(drained.len(), 1);
+        assert_eq!(drained[0].text, "补充说明");
+        assert!(queue.drain().is_empty());
+        assert!(queue.try_close());
+        assert!(!queue.push(PendingUserInput {
+            text: "太晚了".to_owned(),
+            attachments: Vec::new(),
+        }));
+        let queue2 = SteerQueue::default();
+        assert!(queue2.push(PendingUserInput {
+            text: "还在".to_owned(),
+            attachments: Vec::new(),
+        }));
+        assert!(!queue2.try_close());
+        let leftover = queue2.force_close();
+        assert_eq!(leftover.len(), 1);
+        assert_eq!(leftover[0].text, "还在");
     }
 }

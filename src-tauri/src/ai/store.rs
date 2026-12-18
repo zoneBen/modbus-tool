@@ -9,8 +9,9 @@ use serde_json::Value;
 use uuid::Uuid;
 
 use super::model::{
-    AiAuditInsert, AiAuditRecord, AiConversationDetail, AiConversationSummary, AiDiagnosticRecord,
-    AiMessageDto, AiReportDetail, AiReportInput, AiReportSummary, AiToolCallRecord,
+    AiAttachment, AiAuditInsert, AiAuditRecord, AiConversationDetail, AiConversationSummary,
+    AiDiagnosticRecord, AiMessageDto, AiReportDetail, AiReportInput, AiReportSummary,
+    AiToolCallRecord,
 };
 
 const DB_FILE: &str = "ai.db";
@@ -52,6 +53,7 @@ impl AiStore {
                     tool_call_id TEXT,
                     name TEXT,
                     active INTEGER NOT NULL DEFAULT 1,
+                    attachments_json TEXT NOT NULL DEFAULT '[]',
                     created_at_ms INTEGER NOT NULL
                 );
                 CREATE INDEX IF NOT EXISTS idx_ai_messages_conv
@@ -105,21 +107,28 @@ impl AiStore {
             .map_err(|error| format!("初始化 AI 数据库失败: {error}"))?;
         // Migrate databases created before context compaction introduced the
         // `active` flag on messages.
-        let has_active = {
+        let columns = {
             let mut statement = connection
                 .prepare("PRAGMA table_info(ai_messages)")
                 .map_err(|error| format!("检查 AI 数据库结构失败: {error}"))?;
-            let columns = statement
+            statement
                 .query_map([], |row| row.get::<_, String>(1))
                 .map_err(|error| format!("检查 AI 数据库结构失败: {error}"))?
                 .filter_map(Result::ok)
-                .collect::<Vec<_>>();
-            columns.iter().any(|column| column == "active")
+                .collect::<Vec<_>>()
         };
-        if !has_active {
+        if !columns.iter().any(|column| column == "active") {
             connection
                 .execute(
                     "ALTER TABLE ai_messages ADD COLUMN active INTEGER NOT NULL DEFAULT 1",
+                    [],
+                )
+                .map_err(|error| format!("升级 AI 数据库失败: {error}"))?;
+        }
+        if !columns.iter().any(|column| column == "attachments_json") {
+            connection
+                .execute(
+                    "ALTER TABLE ai_messages ADD COLUMN attachments_json TEXT NOT NULL DEFAULT '[]'",
                     [],
                 )
                 .map_err(|error| format!("升级 AI 数据库失败: {error}"))?;
@@ -181,17 +190,42 @@ impl AiStore {
         tool_call_id: Option<&str>,
         name: Option<&str>,
     ) -> Result<AiMessageDto, String> {
+        self.append_message_with_attachments(
+            conversation_id,
+            role,
+            content,
+            tool_calls,
+            tool_call_id,
+            name,
+            None,
+        )
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub fn append_message_with_attachments(
+        &self,
+        conversation_id: &str,
+        role: &str,
+        content: &str,
+        tool_calls: Option<&Vec<AiToolCallRecord>>,
+        tool_call_id: Option<&str>,
+        name: Option<&str>,
+        attachments: Option<&[AiAttachment]>,
+    ) -> Result<AiMessageDto, String> {
         let id = Uuid::new_v4().to_string();
         let now = now_ms();
         let tool_calls_json = tool_calls
             .map(serde_json::to_string)
             .transpose()
             .map_err(|error| format!("序列化工具调用失败: {error}"))?;
+        let attachments_vec = attachments.unwrap_or(&[]).to_vec();
+        let attachments_json = serde_json::to_string(&attachments_vec)
+            .map_err(|error| format!("序列化图片附件失败: {error}"))?;
         self.lock()
             .execute(
                 "INSERT INTO ai_messages \
-                 (id, conversation_id, role, content, tool_calls_json, tool_call_id, name, created_at_ms) \
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
+                 (id, conversation_id, role, content, tool_calls_json, tool_call_id, name, attachments_json, created_at_ms) \
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
                 params![
                     id,
                     conversation_id,
@@ -200,6 +234,7 @@ impl AiStore {
                     tool_calls_json,
                     tool_call_id,
                     name,
+                    attachments_json,
                     now
                 ],
             )
@@ -213,6 +248,7 @@ impl AiStore {
             tool_calls: tool_calls.cloned().unwrap_or_default(),
             tool_call_id: tool_call_id.map(str::to_owned),
             name: name.map(str::to_owned),
+            attachments: attachments_vec,
             created_at_ms: now,
         })
     }
@@ -222,6 +258,10 @@ impl AiStore {
         let tool_calls = tool_calls_json
             .and_then(|raw| serde_json::from_str::<Vec<AiToolCallRecord>>(&raw).ok())
             .unwrap_or_default();
+        let attachments_json: Option<String> = row.get("attachments_json")?;
+        let attachments = attachments_json
+            .and_then(|raw| serde_json::from_str::<Vec<AiAttachment>>(&raw).ok())
+            .unwrap_or_default();
         Ok(AiMessageDto {
             id: row.get("id")?,
             conversation_id: row.get("conversation_id")?,
@@ -230,6 +270,7 @@ impl AiStore {
             tool_calls,
             tool_call_id: row.get("tool_call_id")?,
             name: row.get("name")?,
+            attachments,
             created_at_ms: row.get("created_at_ms")?,
         })
     }
@@ -237,10 +278,10 @@ impl AiStore {
     fn query_messages(&self, conversation_id: &str, active_only: bool) -> Vec<AiMessageDto> {
         let connection = self.lock();
         let sql = if active_only {
-            "SELECT id, conversation_id, role, content, tool_calls_json, tool_call_id, name, created_at_ms \
+            "SELECT id, conversation_id, role, content, tool_calls_json, tool_call_id, name, attachments_json, created_at_ms \
              FROM ai_messages WHERE conversation_id = ?1 AND active = 1 ORDER BY created_at_ms ASC, rowid ASC"
         } else {
-            "SELECT id, conversation_id, role, content, tool_calls_json, tool_call_id, name, created_at_ms \
+            "SELECT id, conversation_id, role, content, tool_calls_json, tool_call_id, name, attachments_json, created_at_ms \
              FROM ai_messages WHERE conversation_id = ?1 ORDER BY created_at_ms ASC, rowid ASC"
         };
         let Ok(mut statement) = connection.prepare(sql) else {
@@ -310,6 +351,7 @@ impl AiStore {
             tool_calls: Vec::new(),
             tool_call_id: None,
             name: None,
+            attachments: Vec::new(),
             created_at_ms: summary_timestamp_ms,
         })
     }
@@ -819,5 +861,33 @@ mod tests {
         assert_eq!(records[0].approved, Some(true));
         assert!(records[0].sensitive);
         assert_eq!(records[0].arguments["target"], "展厅主机");
+    }
+
+    #[test]
+    fn persists_message_attachments() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let store = AiStore::open(dir.path()).expect("store");
+        let conversation = store.create_conversation("图片会话").expect("conv");
+        let attachments = vec![AiAttachment {
+            name: "shot.png".to_owned(),
+            media_type: "image/png".to_owned(),
+            data_base64: "iVBORw==".to_owned(),
+        }];
+        store
+            .append_message_with_attachments(
+                &conversation,
+                "user",
+                "看这张图",
+                None,
+                None,
+                None,
+                Some(attachments.as_slice()),
+            )
+            .expect("message");
+        let detail = store.get_conversation(&conversation).expect("detail");
+        assert_eq!(detail.messages.len(), 1);
+        assert_eq!(detail.messages[0].attachments.len(), 1);
+        assert_eq!(detail.messages[0].attachments[0].media_type, "image/png");
+        assert_eq!(detail.messages[0].attachments[0].data_base64, "iVBORw==");
     }
 }

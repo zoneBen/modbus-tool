@@ -1,4 +1,5 @@
 import type {
+  AiAttachment,
   AiAuditRecord,
   AiChatRequest,
   AiChatStart,
@@ -11,6 +12,7 @@ import type {
   AiDiagnosticRecord,
   AiDoneEvent,
   AiProviderConfig,
+  AiReasoningEvent,
   AiReportDetail,
   AiReportSummary,
   AiToolCallEvent,
@@ -169,6 +171,7 @@ export type AppEventName =
   | "automation:done"
   | "automation:tasks_changed"
   | "ai:delta"
+  | "ai:reasoning"
   | "ai:tool_call"
   | "ai:tool_result"
   | "ai:done";
@@ -198,6 +201,7 @@ export interface AppEventMap {
   "automation:done": AutomationDoneEvent;
   "automation:tasks_changed": AutomationTasksChangedEvent;
   "ai:delta": AiDeltaEvent;
+  "ai:reasoning": AiReasoningEvent;
   "ai:tool_call": AiToolCallEvent;
   "ai:tool_result": AiToolResultEvent;
   "ai:done": AiDoneEvent;
@@ -365,8 +369,9 @@ export interface IpcApi {
   automationRunsList(): Promise<RunInfo[]>;
   aiConfigGet(): Promise<AiConfigView>;
   aiConfigSave(config: AiConfig): Promise<AiConfigView>;
-  aiTestConnection(provider?: AiProviderConfig | null): Promise<string>;
+  aiTestConnection(provider?: AiProviderConfig | null, profileId?: string | null): Promise<string>;
   aiChatSend(request: AiChatRequest): Promise<AiChatStart>;
+  aiChatSteer(runId: string, message: string, attachments?: AiAttachment[]): Promise<void>;
   aiChatStop(runId: string): Promise<boolean>;
   aiApprovalRespond(runId: string, callId: string, approved: boolean): Promise<boolean>;
   aiConversationsList(): Promise<AiConversationSummary[]>;

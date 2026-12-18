@@ -23,9 +23,10 @@ import type { AiReportDetail, AiReportSummary } from "@/types/ai";
 
 const emit = defineEmits<{ (event: "open-history", historyId: string): void }>();
 
-const { t } = useI18n();
+const { t, locale } = useI18n();
 const ai = useAiStore();
 const deleteTarget = ref<AiReportSummary | null>(null);
+const exportingPdf = ref(false);
 let searchTimer: ReturnType<typeof setTimeout> | null = null;
 
 function onSearchInput(value: string | number): void {
@@ -58,12 +59,53 @@ function reportMarkdown(report: AiReportDetail): string {
   return `${sections.join("\n\n")}\n`;
 }
 
+function safeReportName(title: string): string {
+  return (title || "ai-report").replace(/[\\/:*?"<>|]/g, "_").slice(0, 48);
+}
+
 async function exportReport(): Promise<void> {
   const report = ai.selectedReport;
   if (!report) return;
-  const safeName = (report.title || "ai-report").replace(/[\\/:*?"<>|]/g, "_").slice(0, 48);
-  const saved = await ipc.saveTextFile(`${safeName}.md`, reportMarkdown(report), "md");
+  const saved = await ipc.saveTextFile(
+    `${safeReportName(report.title)}.md`,
+    reportMarkdown(report),
+    "md",
+  );
   if (saved) toast.success(t("ai.reports.exported"));
+}
+
+async function exportPdf(): Promise<void> {
+  const report = ai.selectedReport;
+  if (!report || exportingPdf.value) return;
+  const path = await ipc.pickSavePath(`${safeReportName(report.title)}.pdf`);
+  if (!path) return;
+  exportingPdf.value = true;
+  try {
+    await ipc.toolMdPdf(
+      {
+        markdown: reportMarkdown(report),
+        title: report.title || "诊断报告",
+        subtitle: report.problem || "",
+        author: t("ai.reports.pdfAuthor"),
+        date: new Date(report.createdAtMs).toISOString().slice(0, 10),
+        kicker: t("ai.reports.pdfKicker"),
+        footer: "",
+        style: "technical",
+        paper: "a4",
+        locale: locale.value,
+        landscape: false,
+        cover: false,
+        toc: true,
+        headerFooter: false,
+      },
+      path,
+    );
+    toast.success(t("ai.reports.pdfExported"));
+  } catch (error: unknown) {
+    toast.error(t("ai.reports.pdfFailed"), { description: formatAiError(error) });
+  } finally {
+    exportingPdf.value = false;
+  }
 }
 
 async function confirmDelete(): Promise<void> {
@@ -174,6 +216,16 @@ onBeforeUnmount(() => {
             >
               <Download class="size-3.5" />
               {{ t("ai.reports.export") }}
+            </Button>
+            <Button
+              variant="outline"
+              size="sm"
+              class="h-8 gap-1.5 px-3 text-[11px]"
+              :disabled="exportingPdf"
+              @click="exportPdf"
+            >
+              <FileText class="size-3.5" />
+              {{ exportingPdf ? t("ai.reports.exportingPdf") : t("ai.reports.exportPdf") }}
             </Button>
             <Button
               variant="ghost"

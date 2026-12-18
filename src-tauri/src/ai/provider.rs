@@ -27,6 +27,13 @@ pub struct ChatToolCall {
 
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
 #[serde(rename_all = "camelCase")]
+pub struct ChatImage {
+    pub media_type: String,
+    pub data_base64: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+#[serde(rename_all = "camelCase")]
 pub struct ChatMessage {
     pub role: String,
     #[serde(default)]
@@ -43,6 +50,9 @@ pub struct ChatMessage {
     /// Character count of optional reasoning/thinking deltas (diagnostics only).
     #[serde(default, skip_serializing)]
     pub reasoning_chars: usize,
+    /// Inline images attached to a user message (vision input).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub images: Vec<ChatImage>,
 }
 
 impl ChatMessage {
@@ -58,6 +68,15 @@ impl ChatMessage {
         Self {
             role: "system".to_owned(),
             content: content.into(),
+            ..Self::default()
+        }
+    }
+
+    pub fn user_with_images(content: impl Into<String>, images: Vec<ChatImage>) -> Self {
+        Self {
+            role: "user".to_owned(),
+            content: content.into(),
+            images,
             ..Self::default()
         }
     }
@@ -108,6 +127,21 @@ pub fn to_api_message(message: &ChatMessage) -> Value {
             "tool_call_id": message.tool_call_id.clone().unwrap_or_default(),
             "content": message.content
         }),
+        "user" if !message.images.is_empty() => {
+            let mut parts: Vec<Value> = Vec::new();
+            if !message.content.is_empty() {
+                parts.push(json!({ "type": "text", "text": message.content }));
+            }
+            for image in &message.images {
+                parts.push(json!({
+                    "type": "image_url",
+                    "image_url": {
+                        "url": format!("data:{};base64,{}", image.media_type, image.data_base64)
+                    }
+                }));
+            }
+            json!({ "role": "user", "content": parts })
+        }
         other => json!({
             "role": other,
             "content": message.content
@@ -241,6 +275,7 @@ impl ProviderClient {
         tools: &[Value],
         cancel: &AiCancel,
         on_delta: &mut (dyn FnMut(&str) + Send),
+        on_reasoning: &mut (dyn FnMut(&str) + Send),
     ) -> Result<ChatMessage, String> {
         if cancel.is_cancelled() {
             return Err(CANCELLED.to_owned());
@@ -250,7 +285,7 @@ impl ProviderClient {
             ProviderProtocol::OpenAi => {
                 let completed = match tokio::time::timeout(
                     timeout,
-                    self.send_openai(messages, tools, cancel, on_delta),
+                    self.send_openai(messages, tools, cancel, on_delta, on_reasoning),
                 )
                 .await
                 {
@@ -268,7 +303,14 @@ impl ProviderClient {
                 loop {
                     let completed = match tokio::time::timeout(
                         timeout,
-                        self.send_anthropic(messages, tools, cancel, on_delta, budget),
+                        self.send_anthropic(
+                            messages,
+                            tools,
+                            cancel,
+                            on_delta,
+                            on_reasoning,
+                            budget,
+                        ),
                     )
                     .await
                     {
@@ -312,24 +354,14 @@ impl ProviderClient {
         tools: &[Value],
         cancel: &AiCancel,
         on_delta: &mut (dyn FnMut(&str) + Send),
+        on_reasoning: &mut (dyn FnMut(&str) + Send),
     ) -> Result<ChatMessage, String> {
         let body = self.request_body(messages, tools);
         let client = reqwest::Client::builder()
             .connect_timeout(Duration::from_secs(15))
             .build()
             .map_err(|error| format!("创建 LLM HTTP 客户端失败: {error}"))?;
-        let mut request = client
-            .post(&self.endpoint)
-            .header(CONTENT_TYPE, "application/json")
-            .header(reqwest::header::USER_AGENT, self.user_agent())
-            .json(&body);
-        if !self.api_key.trim().is_empty() {
-            request = request.bearer_auth(self.api_key.trim());
-        }
-        let response = request
-            .send()
-            .await
-            .map_err(|error| format!("请求 LLM 失败: {error}"))?;
+        let response = self.send_http(&client, &body, &[], cancel).await?;
         let status = response.status();
         let content_type = response
             .headers()
@@ -359,13 +391,15 @@ impl ProviderClient {
                 let Some(chunk) = next else {
                     break;
                 };
-                let chunk = chunk.map_err(|error| format!("读取 LLM 流失败: {error}"))?;
+                let chunk = chunk.map_err(|error| {
+                    format!("读取 LLM 流失败: {}", describe_error_chain(&error))
+                })?;
                 buffer.extend_from_slice(&chunk);
                 while let Some(index) = buffer.iter().position(|byte| *byte == b'\n') {
                     let raw_line: Vec<u8> = buffer.drain(..=index).collect();
                     let line = String::from_utf8_lossy(&raw_line);
                     let line = line.trim_end_matches(['\r', '\n']);
-                    if process_sse_line(line, &mut accumulator, on_delta)? {
+                    if process_sse_line(line, &mut accumulator, on_delta, on_reasoning)? {
                         break 'stream;
                     }
                 }
@@ -376,6 +410,7 @@ impl ProviderClient {
                     line.trim_end_matches(['\r', '\n']),
                     &mut accumulator,
                     on_delta,
+                    on_reasoning,
                 )?;
             }
             Ok(accumulator.finish())
@@ -383,8 +418,8 @@ impl ProviderClient {
             let text = response
                 .text()
                 .await
-                .map_err(|error| format!("读取 LLM 响应失败: {error}"))?;
-            parse_completion_text(&text)
+                .map_err(|error| format!("读取 LLM 响应失败: {}", describe_error_chain(&error)))?;
+            parse_completion_text(&text, on_reasoning)
         }
     }
 
@@ -394,6 +429,7 @@ impl ProviderClient {
         tools: &[Value],
         cancel: &AiCancel,
         on_delta: &mut (dyn FnMut(&str) + Send),
+        on_reasoning: &mut (dyn FnMut(&str) + Send),
         max_tokens: u32,
     ) -> Result<ChatMessage, String> {
         let body = anthropic::build_request_body(&self.model, max_tokens, messages, tools);
@@ -401,23 +437,11 @@ impl ProviderClient {
             .connect_timeout(Duration::from_secs(15))
             .build()
             .map_err(|error| format!("创建 LLM HTTP 客户端失败: {error}"))?;
-        let mut request = client
-            .post(&self.endpoint)
-            .header(CONTENT_TYPE, "application/json")
-            .header("anthropic-version", anthropic::ANTHROPIC_VERSION)
-            .header(reqwest::header::USER_AGENT, self.user_agent())
-            .header("x-opencode-session", self.session_header_value())
-            .json(&body);
-        if !self.api_key.trim().is_empty() {
-            let key = self.api_key.trim();
-            // Claude Code style proxies use ANTHROPIC_AUTH_TOKEN (Bearer), while
-            // the official API expects x-api-key. Send both for compatibility.
-            request = request.header("x-api-key", key).bearer_auth(key);
-        }
-        let response = request
-            .send()
-            .await
-            .map_err(|error| format!("请求 LLM 失败: {error}"))?;
+        let headers = [
+            ("anthropic-version", anthropic::ANTHROPIC_VERSION.to_owned()),
+            ("x-opencode-session", self.session_header_value()),
+        ];
+        let response = self.send_http(&client, &body, &headers, cancel).await?;
         let status = response.status();
         let content_type = response
             .headers()
@@ -434,6 +458,7 @@ impl ProviderClient {
             ));
         }
         let mut forward = |text: &str| on_delta(text);
+        let mut forward_reasoning = |text: &str| on_reasoning(text);
         if content_type.contains("text/event-stream") {
             let mut stream = response.bytes_stream();
             let mut buffer: Vec<u8> = Vec::new();
@@ -446,13 +471,20 @@ impl ProviderClient {
                 let Some(chunk) = next else {
                     break;
                 };
-                let chunk = chunk.map_err(|error| format!("读取 LLM 流失败: {error}"))?;
+                let chunk = chunk.map_err(|error| {
+                    format!("读取 LLM 流失败: {}", describe_error_chain(&error))
+                })?;
                 buffer.extend_from_slice(&chunk);
                 while let Some(index) = buffer.iter().position(|byte| *byte == b'\n') {
                     let raw_line: Vec<u8> = buffer.drain(..=index).collect();
                     let line = String::from_utf8_lossy(&raw_line);
                     let line = line.trim_end_matches(['\r', '\n']);
-                    if anthropic::process_sse_line(line, &mut accumulator, &mut forward)? {
+                    if anthropic::process_sse_line(
+                        line,
+                        &mut accumulator,
+                        &mut forward,
+                        &mut forward_reasoning,
+                    )? {
                         break 'stream;
                     }
                 }
@@ -463,6 +495,7 @@ impl ProviderClient {
                     line.trim_end_matches(['\r', '\n']),
                     &mut accumulator,
                     &mut forward,
+                    &mut forward_reasoning,
                 )?;
             }
             Ok(accumulator.finish())
@@ -470,10 +503,95 @@ impl ProviderClient {
             let text = response
                 .text()
                 .await
-                .map_err(|error| format!("读取 LLM 响应失败: {error}"))?;
-            anthropic::parse_non_stream(&text, &mut forward)
+                .map_err(|error| format!("读取 LLM 响应失败: {}", describe_error_chain(&error)))?;
+            anthropic::parse_non_stream(&text, &mut forward, &mut forward_reasoning)
         }
     }
+
+    async fn send_http(
+        &self,
+        client: &reqwest::Client,
+        body: &Value,
+        extra_headers: &[(&str, String)],
+        cancel: &AiCancel,
+    ) -> Result<reqwest::Response, String> {
+        let key = self.api_key.trim();
+        let mut attempt = 0u32;
+        loop {
+            attempt += 1;
+            let mut request = client
+                .post(&self.endpoint)
+                .header(CONTENT_TYPE, "application/json")
+                .header(reqwest::header::USER_AGENT, self.user_agent())
+                .json(body);
+            for (name, value) in extra_headers {
+                request = request.header(*name, value.as_str());
+            }
+            if !key.is_empty() {
+                if self.protocol == ProviderProtocol::Anthropic {
+                    request = request.header("x-api-key", key);
+                }
+                request = request.bearer_auth(key);
+            }
+            match request.send().await {
+                Ok(response) => return Ok(response),
+                Err(error) => {
+                    let retryable = !error.is_builder();
+                    if retryable && attempt < 3 && !cancel.is_cancelled() {
+                        let delay = Duration::from_millis(700 * 2u64.pow(attempt - 1));
+                        tokio::select! {
+                            _ = cancel.cancelled() => return Err(CANCELLED.to_owned()),
+                            _ = tokio::time::sleep(delay) => {}
+                        }
+                        continue;
+                    }
+                    return Err(self.describe_request_error(&error));
+                }
+            }
+        }
+    }
+
+    fn describe_request_error(&self, error: &reqwest::Error) -> String {
+        let mut tags: Vec<&str> = Vec::new();
+        if error.is_timeout() {
+            tags.push("timeout");
+        }
+        if error.is_connect() {
+            tags.push("connect");
+        }
+        if error.is_body() {
+            tags.push("body");
+        }
+        if error.is_decode() {
+            tags.push("decode");
+        }
+        let tag_text = if tags.is_empty() {
+            String::new()
+        } else {
+            format!(" [{}]", tags.join(", "))
+        };
+        format!(
+            "请求 LLM 失败（协议 {}，端点 {}，模型 {}）{}: {}。请检查网络连接、代理/DNS 或服务端是否可访问",
+            self.protocol_label(),
+            self.endpoint,
+            self.model,
+            tag_text,
+            describe_error_chain(error)
+        )
+    }
+}
+
+fn describe_error_chain(error: &(dyn std::error::Error + 'static)) -> String {
+    let mut parts: Vec<String> = vec![error.to_string()];
+    let mut source = error.source();
+    while let Some(cause) = source {
+        let text = cause.to_string();
+        if !text.is_empty() && !parts.iter().any(|existing| existing == &text) {
+            parts.push(text);
+        }
+        source = cause.source();
+    }
+    parts.join(" -> ")
 }
 
 /// Returns `Ok(true)` when the `[DONE]` sentinel was received.
@@ -481,6 +599,7 @@ fn process_sse_line(
     raw_line: &str,
     accumulator: &mut StreamAccumulator,
     on_delta: &mut (dyn FnMut(&str) + Send),
+    on_reasoning: &mut (dyn FnMut(&str) + Send),
 ) -> Result<bool, String> {
     let line = raw_line.trim();
     if line.is_empty() || line.starts_with(':') {
@@ -506,7 +625,7 @@ fn process_sse_line(
             safe_text(&error.to_string(), 600)
         ));
     }
-    accumulator.apply(&value, on_delta);
+    accumulator.apply(&value, on_delta, on_reasoning);
     Ok(false)
 }
 
@@ -538,7 +657,12 @@ fn content_to_string(value: &Value) -> String {
 }
 
 impl StreamAccumulator {
-    pub fn apply(&mut self, value: &Value, on_delta: &mut (dyn FnMut(&str) + Send)) {
+    pub fn apply(
+        &mut self,
+        value: &Value,
+        on_delta: &mut (dyn FnMut(&str) + Send),
+        on_reasoning: &mut (dyn FnMut(&str) + Send),
+    ) {
         let Some(choice) = value
             .get("choices")
             .and_then(Value::as_array)
@@ -558,7 +682,10 @@ impl StreamAccumulator {
         for key in ["reasoning_content", "reasoning", "thinking"] {
             if let Some(value) = payload.get(key) {
                 let text = content_to_string(value);
-                self.reasoning_chars += text.chars().count();
+                if !text.is_empty() {
+                    self.reasoning_chars += text.chars().count();
+                    on_reasoning(&text);
+                }
             }
         }
         if let Some(content) = payload.get("content")
@@ -624,11 +751,15 @@ impl StreamAccumulator {
             name: None,
             finish_reason: self.finish_reason,
             reasoning_chars: self.reasoning_chars,
+            images: Vec::new(),
         }
     }
 }
 
-fn parse_completion_text(text: &str) -> Result<ChatMessage, String> {
+fn parse_completion_text(
+    text: &str,
+    on_reasoning: &mut (dyn FnMut(&str) + Send),
+) -> Result<ChatMessage, String> {
     let value: Value = serde_json::from_str(text).map_err(|error| {
         format!(
             "LLM 响应不是有效 JSON: {error} | {}",
@@ -654,11 +785,16 @@ fn parse_completion_text(text: &str) -> Result<ChatMessage, String> {
     let message = choice
         .get("message")
         .ok_or_else(|| "LLM 响应缺少 choices[0].message".to_owned())?;
-    let reasoning_chars: usize = ["reasoning_content", "reasoning", "thinking"]
-        .iter()
-        .filter_map(|key| message.get(*key))
-        .map(|value| content_to_string(value).chars().count())
-        .sum();
+    let mut reasoning_chars = 0usize;
+    for key in ["reasoning_content", "reasoning", "thinking"] {
+        if let Some(value) = message.get(key) {
+            let text = content_to_string(value);
+            if !text.is_empty() {
+                reasoning_chars += text.chars().count();
+                on_reasoning(&text);
+            }
+        }
+    }
     let content = message
         .get("content")
         .map(|value| {
@@ -706,6 +842,7 @@ fn parse_completion_text(text: &str) -> Result<ChatMessage, String> {
         name: None,
         finish_reason,
         reasoning_chars,
+        images: Vec::new(),
     })
 }
 
@@ -804,7 +941,8 @@ mod tests {
             ]}}]}),
         ];
         for chunk in &chunks {
-            accumulator.apply(chunk, &mut on_delta);
+            let mut on_reasoning = |_: &str| {};
+            accumulator.apply(chunk, &mut on_delta, &mut on_reasoning);
         }
         let message = accumulator.finish();
         assert_eq!(deltas, "正在检查");
@@ -830,10 +968,11 @@ mod tests {
                 }
             }]
         }"#;
-        let message = parse_completion_text(body).expect("parse");
+        let mut on_reasoning = |_: &str| {};
+        let message = parse_completion_text(body, &mut on_reasoning).expect("parse");
         assert!(message.content.is_empty());
         assert_eq!(message.tool_calls[0].name, "workspace_snapshot");
-        let error = parse_completion_text(r#"{"error":{"message":"bad key"}}"#);
+        let error = parse_completion_text(r#"{"error":{"message":"bad key"}}"#, &mut on_reasoning);
         assert!(error.is_err());
     }
 
@@ -844,5 +983,40 @@ mod tests {
         assert_eq!(api["role"], "tool");
         assert_eq!(api["tool_call_id"], "call_1");
         assert_eq!(api["content"], "{\"ok\":true}");
+    }
+
+    #[test]
+    fn converts_user_images_for_openai_api() {
+        let message = ChatMessage::user_with_images(
+            "看看这张截图",
+            vec![ChatImage {
+                media_type: "image/png".to_owned(),
+                data_base64: "iVBORw==".to_owned(),
+            }],
+        );
+        let api = to_api_message(&message);
+        assert_eq!(api["role"], "user");
+        let parts = api["content"].as_array().expect("parts");
+        assert_eq!(parts.len(), 2);
+        assert_eq!(parts[0]["type"], "text");
+        assert_eq!(parts[1]["type"], "image_url");
+        assert_eq!(
+            parts[1]["image_url"]["url"],
+            "data:image/png;base64,iVBORw=="
+        );
+
+        let image_only = ChatMessage::user_with_images(
+            "",
+            vec![ChatImage {
+                media_type: "image/jpeg".to_owned(),
+                data_base64: "AAAA".to_owned(),
+            }],
+        );
+        let parts = to_api_message(&image_only)["content"]
+            .as_array()
+            .cloned()
+            .expect("image-only parts");
+        assert_eq!(parts.len(), 1);
+        assert_eq!(parts[0]["type"], "image_url");
     }
 }
