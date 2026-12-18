@@ -32,10 +32,7 @@ export const useSettingsStore = defineStore("settings", () => {
   const monitorCollapsed = useLocalStorage("mt.monitor-collapsed", false);
   const theme = useLocalStorage<ThemePreference>("mt.theme", "dark");
   const locale = useLocalStorage<LocaleCode>("mt.locale", "zh-CN");
-  const automationServerUrl = useLocalStorage(
-    "mt.automation.server-url",
-    "http://dtct-tool.mrcong.cn:300",
-  );
+  const automationServerUrl = useLocalStorage("mt.automation.server-url", "");
   const prefersDark = usePreferredDark();
 
   const resolvedTheme = computed<ResolvedTheme>(() =>

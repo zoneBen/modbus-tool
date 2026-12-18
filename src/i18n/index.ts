@@ -4,6 +4,7 @@ import zhCN from "./zh-CN";
 import { DB_EN_EXTRA, DB_ZH_EXTRA } from "./database-extra";
 import { EN_EXTRA, ZH_EXTRA } from "./tools-extra";
 import { EN_AUTOMATION, ZH_AUTOMATION } from "./automation-extra";
+import { AI_EN_EXTRA, AI_ZH_EXTRA } from "./ai-extra";
 
 const storedLocale =
   typeof window !== "undefined"
@@ -36,12 +37,18 @@ const enMerged = deepMerge(
   EN_EXTRA as unknown as Record<string, unknown>,
 );
 const zhMessages = deepMerge(
-  deepMerge(zhMerged, DB_ZH_EXTRA as unknown as Record<string, unknown>),
-  ZH_AUTOMATION as unknown as Record<string, unknown>,
+  deepMerge(
+    deepMerge(zhMerged, DB_ZH_EXTRA as unknown as Record<string, unknown>),
+    ZH_AUTOMATION as unknown as Record<string, unknown>,
+  ),
+  AI_ZH_EXTRA as unknown as Record<string, unknown>,
 ) as unknown as typeof zhCN;
 const enMessages = deepMerge(
-  deepMerge(enMerged, DB_EN_EXTRA as unknown as Record<string, unknown>),
-  EN_AUTOMATION as unknown as Record<string, unknown>,
+  deepMerge(
+    deepMerge(enMerged, DB_EN_EXTRA as unknown as Record<string, unknown>),
+    EN_AUTOMATION as unknown as Record<string, unknown>,
+  ),
+  AI_EN_EXTRA as unknown as Record<string, unknown>,
 ) as unknown as typeof enUS;
 
 export const i18n = createI18n({

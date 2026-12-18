@@ -1,0 +1,554 @@
+//! OpenAI-compatible chat-completions client with SSE streaming and tool calls.
+
+use std::collections::BTreeMap;
+use std::time::Duration;
+
+use futures::StreamExt;
+use reqwest::header::CONTENT_TYPE;
+use serde::{Deserialize, Serialize};
+use serde_json::{Value, json};
+use uuid::Uuid;
+
+use super::model::AiProviderConfig;
+use super::redact::safe_text;
+use super::runtime::AiCancel;
+
+/// Sentinel error returned when a run is cancelled by the user.
+pub const CANCELLED: &str = "__ai_cancelled__";
+
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct ChatToolCall {
+    pub id: String,
+    pub name: String,
+    pub arguments: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct ChatMessage {
+    pub role: String,
+    #[serde(default)]
+    pub content: String,
+    #[serde(default)]
+    pub tool_calls: Vec<ChatToolCall>,
+    #[serde(default)]
+    pub tool_call_id: Option<String>,
+    #[serde(default)]
+    pub name: Option<String>,
+}
+
+impl ChatMessage {
+    pub fn user(content: impl Into<String>) -> Self {
+        Self {
+            role: "user".to_owned(),
+            content: content.into(),
+            ..Self::default()
+        }
+    }
+
+    pub fn system(content: impl Into<String>) -> Self {
+        Self {
+            role: "system".to_owned(),
+            content: content.into(),
+            ..Self::default()
+        }
+    }
+
+    pub fn tool(
+        tool_call_id: impl Into<String>,
+        name: impl Into<String>,
+        content: impl Into<String>,
+    ) -> Self {
+        Self {
+            role: "tool".to_owned(),
+            content: content.into(),
+            tool_call_id: Some(tool_call_id.into()),
+            name: Some(name.into()),
+            ..Self::default()
+        }
+    }
+}
+
+/// Build the API JSON representation of a message.
+pub fn to_api_message(message: &ChatMessage) -> Value {
+    match message.role.as_str() {
+        "assistant" if !message.tool_calls.is_empty() => {
+            let content = if message.content.is_empty() {
+                Value::Null
+            } else {
+                Value::String(message.content.clone())
+            };
+            let tool_calls: Vec<Value> = message
+                .tool_calls
+                .iter()
+                .map(|call| {
+                    json!({
+                        "id": call.id,
+                        "type": "function",
+                        "function": { "name": call.name, "arguments": call.arguments }
+                    })
+                })
+                .collect();
+            json!({
+                "role": "assistant",
+                "content": content,
+                "tool_calls": tool_calls
+            })
+        }
+        "tool" => json!({
+            "role": "tool",
+            "tool_call_id": message.tool_call_id.clone().unwrap_or_default(),
+            "content": message.content
+        }),
+        other => json!({
+            "role": other,
+            "content": message.content
+        }),
+    }
+}
+
+/// Normalize a provider Base URL into a chat-completions endpoint.
+pub fn normalize_endpoint(base_url: &str) -> Result<String, String> {
+    let trimmed = base_url.trim().trim_end_matches('/');
+    if trimmed.is_empty() {
+        return Err("未配置 LLM Base URL（设置 → AI 助手）".to_owned());
+    }
+    if !trimmed.starts_with("http://") && !trimmed.starts_with("https://") {
+        return Err("LLM Base URL 必须以 http:// 或 https:// 开头".to_owned());
+    }
+    if trimmed.ends_with("/chat/completions") {
+        return Ok(trimmed.to_owned());
+    }
+    let after_scheme = trimmed
+        .split_once("://")
+        .map(|(_, rest)| rest)
+        .unwrap_or(trimmed);
+    if after_scheme.contains('/') {
+        Ok(format!("{trimmed}/chat/completions"))
+    } else {
+        Ok(format!("{trimmed}/v1/chat/completions"))
+    }
+}
+
+pub struct ProviderClient {
+    pub endpoint: String,
+    pub api_key: String,
+    pub model: String,
+    pub timeout_ms: u64,
+    pub max_tokens: Option<u32>,
+}
+
+impl ProviderClient {
+    pub fn from_config(config: &AiProviderConfig, api_key: String) -> Result<Self, String> {
+        let endpoint = normalize_endpoint(&config.base_url)?;
+        if config.model.trim().is_empty() {
+            return Err("未配置 LLM 模型名称（设置 → AI 助手）".to_owned());
+        }
+        Ok(Self {
+            endpoint,
+            api_key,
+            model: config.model.trim().to_owned(),
+            timeout_ms: config.timeout_ms,
+            max_tokens: config.max_tokens,
+        })
+    }
+
+    fn request_body(&self, messages: &[ChatMessage], tools: &[Value]) -> Value {
+        let api_messages: Vec<Value> = messages.iter().map(to_api_message).collect();
+        let mut body = json!({
+            "model": self.model,
+            "messages": api_messages,
+            "stream": true
+        });
+        if !tools.is_empty() {
+            body["tools"] = Value::Array(tools.to_vec());
+            body["tool_choice"] = json!("auto");
+        }
+        if let Some(max_tokens) = self.max_tokens.filter(|value| *value > 0) {
+            body["max_tokens"] = json!(max_tokens);
+        }
+        body
+    }
+
+    /// Perform one chat-completion turn. Text deltas are forwarded through
+    /// `on_delta`; the accumulated assistant message is returned.
+    pub async fn complete(
+        &self,
+        messages: &[ChatMessage],
+        tools: &[Value],
+        cancel: &AiCancel,
+        on_delta: &mut (dyn FnMut(&str) + Send),
+    ) -> Result<ChatMessage, String> {
+        if cancel.is_cancelled() {
+            return Err(CANCELLED.to_owned());
+        }
+        let body = self.request_body(messages, tools);
+        let timeout = Duration::from_millis(self.timeout_ms.clamp(10_000, 600_000));
+        let request_future = async {
+            let client = reqwest::Client::builder()
+                .connect_timeout(Duration::from_secs(15))
+                .build()
+                .map_err(|error| format!("创建 LLM HTTP 客户端失败: {error}"))?;
+            let mut request = client
+                .post(&self.endpoint)
+                .header(CONTENT_TYPE, "application/json")
+                .json(&body);
+            if !self.api_key.trim().is_empty() {
+                request = request.bearer_auth(self.api_key.trim());
+            }
+            let response = request
+                .send()
+                .await
+                .map_err(|error| format!("请求 LLM 失败: {error}"))?;
+            let status = response.status();
+            let content_type = response
+                .headers()
+                .get(CONTENT_TYPE)
+                .and_then(|value| value.to_str().ok())
+                .unwrap_or_default()
+                .to_lowercase();
+            if !status.is_success() {
+                let text = response.text().await.unwrap_or_default();
+                return Err(format!(
+                    "LLM 返回 HTTP {}: {}",
+                    status.as_u16(),
+                    safe_text(text.trim(), 800)
+                ));
+            }
+            if content_type.contains("text/event-stream") {
+                let mut stream = response.bytes_stream();
+                // Keep raw bytes until a full line arrives so multi-byte UTF-8
+                // characters split across network chunks are not corrupted.
+                let mut buffer: Vec<u8> = Vec::new();
+                let mut accumulator = StreamAccumulator::default();
+                'stream: loop {
+                    let next = tokio::select! {
+                        _ = cancel.cancelled() => return Err(CANCELLED.to_owned()),
+                        chunk = stream.next() => chunk,
+                    };
+                    let Some(chunk) = next else {
+                        break;
+                    };
+                    let chunk = chunk.map_err(|error| format!("读取 LLM 流失败: {error}"))?;
+                    buffer.extend_from_slice(&chunk);
+                    while let Some(index) = buffer.iter().position(|byte| *byte == b'\n') {
+                        let raw_line: Vec<u8> = buffer.drain(..=index).collect();
+                        let line = String::from_utf8_lossy(&raw_line);
+                        let line = line.trim_end_matches(['\r', '\n']);
+                        if process_sse_line(line, &mut accumulator, on_delta)? {
+                            break 'stream;
+                        }
+                    }
+                }
+                if !buffer.is_empty() {
+                    let line = String::from_utf8_lossy(&buffer);
+                    let _ = process_sse_line(
+                        line.trim_end_matches(['\r', '\n']),
+                        &mut accumulator,
+                        on_delta,
+                    )?;
+                }
+                Ok(accumulator.finish())
+            } else {
+                let text = response
+                    .text()
+                    .await
+                    .map_err(|error| format!("读取 LLM 响应失败: {error}"))?;
+                parse_completion_text(&text)
+            }
+        };
+        match tokio::time::timeout(timeout, request_future).await {
+            Ok(result) => result,
+            Err(_) => Err(format!(
+                "LLM 请求超时（{} ms），可在设置中调大超时时间",
+                self.timeout_ms
+            )),
+        }
+    }
+}
+
+/// Returns `Ok(true)` when the `[DONE]` sentinel was received.
+fn process_sse_line(
+    raw_line: &str,
+    accumulator: &mut StreamAccumulator,
+    on_delta: &mut (dyn FnMut(&str) + Send),
+) -> Result<bool, String> {
+    let line = raw_line.trim();
+    if line.is_empty() || line.starts_with(':') {
+        return Ok(false);
+    }
+    let Some(data) = line.strip_prefix("data:") else {
+        return Ok(false);
+    };
+    let data = data.trim();
+    if data.is_empty() {
+        return Ok(false);
+    }
+    if data == "[DONE]" {
+        return Ok(true);
+    }
+    let Ok(value) = serde_json::from_str::<Value>(data) else {
+        // Ignore non-JSON keepalive payloads.
+        return Ok(false);
+    };
+    if let Some(error) = value.get("error") {
+        return Err(format!(
+            "LLM 流返回错误: {}",
+            safe_text(&error.to_string(), 600)
+        ));
+    }
+    accumulator.apply(&value, on_delta);
+    Ok(false)
+}
+
+#[derive(Default)]
+struct ToolCallAccum {
+    id: String,
+    name: String,
+    arguments: String,
+}
+
+#[derive(Default)]
+pub struct StreamAccumulator {
+    content: String,
+    tool_calls: BTreeMap<usize, ToolCallAccum>,
+}
+
+fn content_to_string(value: &Value) -> String {
+    match value {
+        Value::String(text) => text.clone(),
+        Value::Array(parts) => parts
+            .iter()
+            .filter_map(|part| part.get("text").and_then(Value::as_str))
+            .collect::<Vec<_>>()
+            .join(""),
+        _ => String::new(),
+    }
+}
+
+impl StreamAccumulator {
+    pub fn apply(&mut self, value: &Value, on_delta: &mut (dyn FnMut(&str) + Send)) {
+        let Some(choice) = value
+            .get("choices")
+            .and_then(Value::as_array)
+            .and_then(|choices| choices.first())
+        else {
+            return;
+        };
+        let payload = choice.get("delta").or_else(|| choice.get("message"));
+        let Some(payload) = payload else {
+            return;
+        };
+        if let Some(content) = payload.get("content")
+            && !content.is_null()
+        {
+            let text = content_to_string(content);
+            if !text.is_empty() {
+                self.content.push_str(&text);
+                on_delta(&text);
+            }
+        }
+        if let Some(calls) = payload.get("tool_calls").and_then(Value::as_array) {
+            for (position, call) in calls.iter().enumerate() {
+                let index = call
+                    .get("index")
+                    .and_then(Value::as_u64)
+                    .map(|value| value as usize)
+                    .unwrap_or(position);
+                let entry = self.tool_calls.entry(index).or_default();
+                if let Some(id) = call.get("id").and_then(Value::as_str)
+                    && !id.is_empty()
+                {
+                    entry.id = id.to_owned();
+                }
+                if let Some(function) = call.get("function") {
+                    if let Some(name) = function.get("name").and_then(Value::as_str)
+                        && !name.is_empty()
+                    {
+                        entry.name = name.to_owned();
+                    }
+                    if let Some(arguments) = function.get("arguments").and_then(Value::as_str) {
+                        entry.arguments.push_str(arguments);
+                    }
+                }
+            }
+        }
+    }
+
+    pub fn finish(self) -> ChatMessage {
+        let tool_calls = self
+            .tool_calls
+            .into_values()
+            .filter(|call| !call.name.is_empty())
+            .map(|call| ChatToolCall {
+                id: if call.id.is_empty() {
+                    format!("call_{}", Uuid::new_v4().simple())
+                } else {
+                    call.id
+                },
+                name: call.name,
+                arguments: if call.arguments.trim().is_empty() {
+                    "{}".to_owned()
+                } else {
+                    call.arguments
+                },
+            })
+            .collect::<Vec<_>>();
+        ChatMessage {
+            role: "assistant".to_owned(),
+            content: self.content,
+            tool_calls,
+            tool_call_id: None,
+            name: None,
+        }
+    }
+}
+
+fn parse_completion_text(text: &str) -> Result<ChatMessage, String> {
+    let value: Value = serde_json::from_str(text).map_err(|error| {
+        format!(
+            "LLM 响应不是有效 JSON: {error} | {}",
+            safe_text(text.trim(), 400)
+        )
+    })?;
+    if let Some(error) = value.get("error") {
+        return Err(format!(
+            "LLM 返回错误: {}",
+            safe_text(&error.to_string(), 600)
+        ));
+    }
+    let message = value
+        .get("choices")
+        .and_then(Value::as_array)
+        .and_then(|choices| choices.first())
+        .and_then(|choice| choice.get("message"))
+        .ok_or_else(|| "LLM 响应缺少 choices[0].message".to_owned())?;
+    let content = message
+        .get("content")
+        .map(|value| {
+            if value.is_null() {
+                String::new()
+            } else {
+                content_to_string(value)
+            }
+        })
+        .unwrap_or_default();
+    let tool_calls = message
+        .get("tool_calls")
+        .and_then(Value::as_array)
+        .map(|calls| {
+            calls
+                .iter()
+                .filter_map(|call| {
+                    let function = call.get("function")?;
+                    let name = function.get("name")?.as_str()?.to_owned();
+                    let arguments = match function.get("arguments") {
+                        Some(Value::String(text)) => text.clone(),
+                        Some(other) if !other.is_null() => other.to_string(),
+                        _ => "{}".to_owned(),
+                    };
+                    let id = call
+                        .get("id")
+                        .and_then(Value::as_str)
+                        .filter(|id| !id.is_empty())
+                        .map(str::to_owned)
+                        .unwrap_or_else(|| format!("call_{}", Uuid::new_v4().simple()));
+                    Some(ChatToolCall {
+                        id,
+                        name,
+                        arguments,
+                    })
+                })
+                .collect::<Vec<_>>()
+        })
+        .unwrap_or_default();
+    Ok(ChatMessage {
+        role: "assistant".to_owned(),
+        content,
+        tool_calls,
+        tool_call_id: None,
+        name: None,
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn normalizes_provider_endpoints() {
+        assert_eq!(
+            normalize_endpoint("https://api.deepseek.com").expect("host"),
+            "https://api.deepseek.com/v1/chat/completions"
+        );
+        assert_eq!(
+            normalize_endpoint("https://dashscope.aliyuncs.com/compatible-mode/v1/").expect("qwen"),
+            "https://dashscope.aliyuncs.com/compatible-mode/v1/chat/completions"
+        );
+        assert_eq!(
+            normalize_endpoint("http://localhost:11434/v1/chat/completions").expect("ollama"),
+            "http://localhost:11434/v1/chat/completions"
+        );
+        assert!(normalize_endpoint("").is_err());
+        assert!(normalize_endpoint("api.deepseek.com").is_err());
+    }
+
+    #[test]
+    fn accumulates_streamed_text_and_tool_calls() {
+        let mut accumulator = StreamAccumulator::default();
+        let mut deltas = String::new();
+        let mut on_delta = |text: &str| deltas.push_str(text);
+        let chunks = [
+            json!({"choices":[{"delta":{"content":"正在"}}]}),
+            json!({"choices":[{"delta":{"content":"检查"}}]}),
+            json!({"choices":[{"delta":{"tool_calls":[
+                {"index":0,"id":"call_1","function":{"name":"ssh_targets","arguments":""}}
+            ]}}]}),
+            json!({"choices":[{"delta":{"tool_calls":[
+                {"index":0,"function":{"arguments":"{\"filter\":\"展厅\"}"}}
+            ]}}]}),
+        ];
+        for chunk in &chunks {
+            accumulator.apply(chunk, &mut on_delta);
+        }
+        let message = accumulator.finish();
+        assert_eq!(deltas, "正在检查");
+        assert_eq!(message.content, "正在检查");
+        assert_eq!(message.tool_calls.len(), 1);
+        assert_eq!(message.tool_calls[0].id, "call_1");
+        assert_eq!(message.tool_calls[0].name, "ssh_targets");
+        assert_eq!(message.tool_calls[0].arguments, "{\"filter\":\"展厅\"}");
+    }
+
+    #[test]
+    fn parses_non_stream_completion() {
+        let body = r#"{
+            "choices": [{
+                "message": {
+                    "role": "assistant",
+                    "content": null,
+                    "tool_calls": [{
+                        "id": "call_x",
+                        "type": "function",
+                        "function": {"name": "workspace_snapshot", "arguments": "{}"}
+                    }]
+                }
+            }]
+        }"#;
+        let message = parse_completion_text(body).expect("parse");
+        assert!(message.content.is_empty());
+        assert_eq!(message.tool_calls[0].name, "workspace_snapshot");
+        let error = parse_completion_text(r#"{"error":{"message":"bad key"}}"#);
+        assert!(error.is_err());
+    }
+
+    #[test]
+    fn converts_tool_messages_for_api() {
+        let message = ChatMessage::tool("call_1", "ssh_read", "{\"ok\":true}");
+        let api = to_api_message(&message);
+        assert_eq!(api["role"], "tool");
+        assert_eq!(api["tool_call_id"], "call_1");
+        assert_eq!(api["content"], "{\"ok\":true}");
+    }
+}

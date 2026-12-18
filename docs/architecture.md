@@ -91,6 +91,18 @@ loop {
 
 事件统一为 `tool:event`，载荷用 `event` 字段区分 `pingProgress`、`pingResult`、`pingDone`、`latencySample`、`latencyDone`、`tracerouteHop`、`tracerouteDone`、`hashProgress`、`hashDone`、`searchProgress`、`searchHits`、`searchDone`；高频结果在 Rust 侧批量推送。MQTT 使用独立的 `mqtt:state` 与 `mqtt:message` 事件。ARP/Ping/持续 Ping/路由跟踪为 Windows IPv4 实现，非 Windows 返回明确错误。Web 文件服务通过命令轮询快照，不占用事件总线。
 
+## AI 助手与工具注册表
+
+`src-tauri/src/ai/` 提供内置 AI 助手与外部 MCP 共用的工具层：
+
+- `model.rs` / `mod.rs`：配置（`ai/config.json`，API Key 存于现有加密 SecretStore 的 `ai.provider.apiKey`）、会话/消息/审计/诊断报告 SQLite（`ai/ai.db`）、审批通道与 Tauri 命令；事件 `ai:delta` / `ai:tool_call` / `ai:tool_result` / `ai:done`。
+- `provider.rs`：OpenAI 兼容 `/chat/completions` 客户端，SSE 流式解析（按字节缓冲完整行，避免 UTF-8 跨分片损坏）、`tool_calls` 增量累积、取消令牌与超时。
+- `runtime.rs`：共享 Manager 依赖；按名称从 SSH 配置 / 自动化项目主机 / 数据库配置解析目标（如“展厅主机”），密码与私钥口令仅从本地 SecretStore 加载，不进入模型上下文。
+- `tools/`：统一 Tool Registry，按能力域（workspace / scans / networkTools / ssh / database / mqtt / automation / fileserver / knowledge）声明工具 schema、风险等级（read / active / write / sensitive）与处理器，直接复用现有 Manager 与校验；`secret_*` 不暴露。
+- `agent.rs`：Agent 循环。注入脱敏后的配置快照（已配置主机、项目、会话、告警、报文摘要）；未知工具/禁用工具不执行；write/sensitive 在 `confirm` 模式下经审批通道等待用户确认，`full` 模式下自动执行但仍审计；工具输出经脱敏与截断后回填模型；每次工具调用（含拒绝）写入 `ai_audit`。
+- `mcp_stdio.rs`：`--mcp` 读取同一配置与能力开关，导出注册表工具（带 MCP 安全注解）；外部 MCP 无交互审批通道，写操作仅在「完全权限」下允许；调用记入同一审计表（caller=mcp）。
+- 前端：`stores/ai.ts`、`components/ai/`（对话流、工具卡片、审批弹窗、诊断报告、审计导出）、`components/settings/SettingsPage.vue`（独立设置页：界面/自动化服务器地址/AI 配置与能力开关/安全密码库）；`lib/ai-context.ts` 只收集主机/数据库/MQTT/告警/报文的非敏感元数据作为上下文。
+
 ## 配置持久化
 
 Tauri 进程内的会话/定义存储仍由 Rust 持有；前端在非演示模式把可恢复配置（会话参数、定义、点位、别名、告警规则、模拟器发生器）写入 WebView localStorage，并在后端工作区为空时逐个重建。重建时固定 `autoConnect: false`，因此应用重启后所有会话默认断开，由用户手动连接。网络助手参数使用独立的 localStorage 键；界面主题、语言、表格偏好由 settings store 保存。告警历史与收发日志属于运行时数据，不持久化。

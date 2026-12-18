@@ -147,9 +147,13 @@ impl AutomationManager {
     }
 
     pub async fn tasks_list(&self, server_url: &str) -> TaskListDto {
-        let (online, remote_error) = match remote::fetch_online_tasks(server_url).await {
-            Ok(tasks) => (tasks, None),
-            Err(error) => (Vec::new(), Some(error.detail)),
+        let (online, remote_error) = if server_url.trim().is_empty() {
+            (Vec::new(), None)
+        } else {
+            match remote::fetch_online_tasks(server_url).await {
+                Ok(tasks) => (tasks, None),
+                Err(error) => (Vec::new(), Some(error.detail)),
+            }
         };
         match package::merge_task_groups(&self.paths.tasks_dir(), &online) {
             Ok(groups) => TaskListDto {
@@ -990,10 +994,14 @@ mod tests {
             eprintln!("skipping live remote download test (AUTOMATION_REMOTE_TEST != 1)");
             return;
         }
+        let Ok(url) = std::env::var("AUTOMATION_REMOTE_TEST_URL") else {
+            eprintln!("skipping live remote download test (AUTOMATION_REMOTE_TEST_URL unset)");
+            return;
+        };
         let dir = tempfile::tempdir().expect("tempdir");
         let bus = event_bus();
         let manager = AutomationManager::new(dir.path(), bus).expect("manager");
-        let url = "http://dtct-tool.mrcong.cn:300";
+        let url = url.as_str();
         let result = manager.tasks_list(url).await;
         assert!(
             result.remote_error.is_none(),

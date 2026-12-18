@@ -1,23 +1,22 @@
-# SSH MCP / AI interface
+# MCP / AI 统一工具接口
 
-The SSH console exposes an MCP-compatible tool surface so an AI agent can drive
-interactive sessions without duplicating terminal or SFTP logic.
+`modbus-tool.exe --mcp` 以 JSON-RPC 2.0 over stdio 暴露统一 Tool Registry，供外部 AI/MCP 客户端调用；应用内「AI 助手」使用同一套注册表。
 
-## MCP server over stdio
+## 配置与开关
 
-Launch the desktop binary with `--mcp` to run a JSON-RPC 2.0 MCP server over
-stdin/stdout instead of the GUI:
+工具能力开关与自主级别读取应用设置页（`设置 → AI 助手`）保存的 `ai/config.json`：
 
-```powershell
-modbus-tool.exe --mcp
-```
+- 「启用 MCP 工具入口」关闭时 `tools/list` 返回空列表。
+- 各能力域（Modbus 工作区、设备扫描、网络诊断工具、SSH/SFTP、数据库、MQTT、任务自动化、Web 文件服务）可独立开关。
+- 外部 MCP 没有交互式授权窗口：write/sensitive 工具仅在自主级别为「完全权限」时允许执行，否则返回需要人工确认的错误；该限制也会写入审计记录。
+- 所有 MCP 工具调用（caller=`mcp`）与应用内 AI 调用写入同一 SQLite 审计表（`ai/ai.db`），可在应用 AI 助手 → 审计记录中查看与导出。
 
-Example MCP client configuration:
+## 示例 MCP 客户端配置
 
 ```json
 {
   "mcpServers": {
-    "modbus-tool-ssh": {
+    "modbus-tool": {
       "command": "C:\\Program Files\\Modbus Tool\\modbus-tool.exe",
       "args": ["--mcp"]
     }
@@ -25,52 +24,26 @@ Example MCP client configuration:
 }
 ```
 
-Supported requests: `initialize`, `notifications/initialized`, `ping`,
-`tools/list`, `tools/call`. The server manages its own SSH sessions and exits
-when stdin closes.
+支持请求：`initialize`、`notifications/initialized`、`ping`、`tools/list`、`tools/call`。服务在 stdin 关闭时退出并停止所有链路。
 
-## In-process bridge
+## 工具范围
 
-The GUI also exposes the same contract through Tauri commands:
+注册表按能力域导出工具，主要包括：
 
-- `tool_ssh_mcp_tools` → `tools/list` payload (`name`, `description`, `inputSchema`)
-- `tool_ssh_mcp_call` → `tools/call` payload (`content[]`, `isError`)
+- 工作区：`workspace_snapshot`、`session_create/update/connect/disconnect/delete`、`session_read_once`、`register_write`、`definition_create/update/delete`、`debug_*`、`slave_write_value`
+- 设备扫描：`scan_slave_ids`、`scan_addresses`、`scan_baud_rates`、`scan_network`
+- 网络诊断：`network_ping`、`network_traceroute`、`network_dns_query`、`network_telnet_test`、`network_http_request`、`network_ssl_cert`、`network_snmp_query`、`network_arp_scan`、`network_lan_discovery`、`network_public_ip`、`network_speedtest`、`network_port_list`
+- SSH / SFTP：`ssh_targets`、`ssh_list`、`ssh_execute`、`ssh_connect/disconnect`、`ssh_send/read`、`ssh_sftp_list`、`ssh_upload/download`、`ssh_mkdir/remove/rename`
+- 数据库：`db_targets`、`db_list/connect/disconnect`、`db_databases/tables/table_data/table_meta/query`、`db_update_row`、`db_compare_*`、`db_import_sql`
+- MQTT：`mqtt_brokers`、`mqtt_publish/subscribe/unsubscribe/stop`
+- 自动化：`automation_projects_list`、`automation_tasks_list`、`automation_task_source/validate`、`automation_history_*`、`automation_host_audit`、`automation_run/stop/runs_list`
+- 文件服务：`fileserver_status/start/stop`
+- 知识库：`current_alerts`、`recent_frames`、`reports_search`、`reports_save`
 
-`tool_ssh_mcp_call` accepts:
+应用内 AI 助手优先通过 `ssh_targets` / `automation_projects_list` / `db_targets` 识别已配置目标名称，凭据由本地加密凭据库按目标加载，模型上下文中不包含密码。外部 MCP 模式仍兼容直接传入 `host` / `username` 等参数。
 
-```json
-{
-  "name": "ssh_send",
-  "arguments": { "sessionId": "...", "data": "uname -a\r" }
-}
-```
+## 安全
 
-The SSH manager keeps a rolling 512 KiB output buffer per session. `ssh_read`
-takes an optional byte cursor and returns the new text plus the next cursor, which
-makes polling safe for agents. ANSI escape sequences are stripped for MCP reads;
-the raw stream is still delivered to xterm.
-
-## Tools
-
-| Tool | Purpose |
-|------|---------|
-| `ssh_list` | List live sessions and status |
-| `ssh_connect` | Open an interactive shell (password or key auth) |
-| `ssh_disconnect` | Close a session |
-| `ssh_send` | Send terminal input/control characters |
-| `ssh_read` | Read output since a cursor |
-| `ssh_execute` | Run a one-shot command without a session |
-| `ssh_sftp_list` | List a remote directory |
-| `ssh_upload` | Upload a local file to a remote directory |
-| `ssh_download` | Download a remote file to a local path |
-| `ssh_mkdir` | Create a remote directory |
-| `ssh_remove` | Remove a remote file or directory |
-| `ssh_rename` | Rename a remote path |
-
-## Security
-
-The SSH console accepts host keys without `known_hosts` verification for
-diagnostics. Before exposing the MCP server to an autonomous agent, add a trust
-policy (known hosts, allowlists or explicit approval) and protect credentials in
-the MCP client configuration. The stdio server is local to the process that
-starts it and does not open a network port.
+- SSH 连接接受主机密钥而不校验 `known_hosts`（诊断用途）；在不信任网络中使用时请评估风险。
+- 模型/外部客户端发起的工具调用全部受 Rust 端风险分级与能力开关约束；`secret_load/save/delete` 不在注册表中。
+- 不要在 MCP 客户端配置中硬编码真实密码；推荐先在应用内保存凭据后按名称调用目标。

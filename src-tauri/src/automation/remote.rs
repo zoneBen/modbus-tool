@@ -3,16 +3,25 @@ use std::time::Duration;
 use super::model::{OnlineTaskDto, OnlineTaskPage};
 use crate::tools::model::{ToolErrorDto, ToolResult};
 
-pub const DEFAULT_SERVER_URL: &str = "http://dtct-tool.mrcong.cn:300";
 const MAX_HISTORY_UPLOAD_BYTES: usize = 300 * 1024 * 1024;
 
-fn base_url(server_url: &str) -> &str {
+/// Trim the configured task server URL. There is no built-in default: users
+/// configure their own server address in 设置 → 自动化.
+fn base_url(server_url: &str) -> ToolResult<&str> {
     let trimmed = server_url.trim().trim_end_matches('/');
     if trimmed.is_empty() {
-        DEFAULT_SERVER_URL
-    } else {
-        trimmed
+        return Err(ToolErrorDto::new(
+            "remoteServerUrlRequired",
+            "未配置任务服务器地址，请先在 设置 → 自动化 中填写服务器地址",
+        ));
     }
+    if !trimmed.starts_with("http://") && !trimmed.starts_with("https://") {
+        return Err(ToolErrorDto::new(
+            "remoteServerUrlInvalid",
+            "任务服务器地址必须以 http:// 或 https:// 开头",
+        ));
+    }
+    Ok(trimmed)
 }
 
 fn client(timeout: Duration) -> ToolResult<reqwest::Client> {
@@ -23,7 +32,8 @@ fn client(timeout: Duration) -> ToolResult<reqwest::Client> {
 }
 
 pub async fn fetch_online_tasks(server_url: &str) -> ToolResult<Vec<OnlineTaskDto>> {
-    let url = format!("{}/api/v1/tasks", base_url(server_url));
+    let base = base_url(server_url)?;
+    let url = format!("{base}/api/v1/tasks");
     let response = client(Duration::from_secs(10))?
         .get(&url)
         .send()
@@ -62,7 +72,8 @@ pub async fn download_bytes(url: &str) -> ToolResult<Vec<u8>> {
 }
 
 pub async fn fetch_announcements(server_url: &str) -> ToolResult<serde_json::Value> {
-    let url = format!("{}/api/v1/announcements", base_url(server_url));
+    let base = base_url(server_url)?;
+    let url = format!("{base}/api/v1/announcements");
     let response = client(Duration::from_secs(10))?
         .get(&url)
         .send()
@@ -97,7 +108,8 @@ pub async fn upload_history_package(
             ),
         ));
     }
-    let url = format!("{}/api/v1/complete-upload", base_url(server_url));
+    let base = base_url(server_url)?;
+    let url = format!("{base}/api/v1/complete-upload");
     let client = client(Duration::from_secs(60))?;
     let filename = format!("{history_id}-complete.zip");
     let mut last_error = String::new();

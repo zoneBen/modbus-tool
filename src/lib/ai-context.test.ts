@@ -1,0 +1,117 @@
+import { describe, expect, it } from "vitest";
+import { buildAiContext, normalizeAiConfig, type AiContextSources } from "./ai-context";
+import { DEFAULT_AI_CONFIG } from "@/types/ai";
+
+function sources(): AiContextSources {
+  return {
+    sshProfiles: [
+      {
+        id: "ssh-1",
+        name: "展厅主机",
+        host: "192.168.10.20",
+        port: 22,
+        username: "root",
+        auth: "password",
+        keyPath: "",
+        code: "888888",
+        savePassword: true,
+      },
+    ],
+    sshSecrets: {
+      passwords: { "ssh-1": "super-secret-password" },
+      passphrases: {},
+    },
+    dbProfiles: [
+      {
+        id: "db-1",
+        name: "业务库",
+        engine: "mysql",
+        host: "10.0.0.5",
+        port: 3306,
+        username: "ops",
+        database: "production",
+        filePath: "",
+        create: false,
+        tls: false,
+        savePassword: true,
+      },
+    ],
+    dbPasswords: { "db-1": "db-secret-password" },
+    mqttBrokers: [{ id: "broker-1", name: "Mosquitto", host: "10.0.0.6", port: 1883 }],
+    mqttStatuses: { "broker-1": "connected" },
+    alerts: [],
+    frames: [],
+    activeSessionId: "session-1",
+    automationServerUrl: "https://tasks.example.com",
+    locale: "zh-CN",
+  };
+}
+
+describe("buildAiContext", () => {
+  it("maps named targets without exposing saved credentials", () => {
+    const context = buildAiContext(sources());
+    const serialized = JSON.stringify(context);
+    expect(serialized).not.toContain("super-secret-password");
+    expect(serialized).not.toContain("db-secret-password");
+    expect(context.sshProfiles[0]).toMatchObject({
+      id: "ssh-1",
+      name: "展厅主机",
+      host: "192.168.10.20",
+      hasSavedPassword: true,
+    });
+    expect(context.dbProfiles[0]).toMatchObject({
+      name: "业务库",
+      hasSavedPassword: true,
+    });
+    expect(context.mqttBrokers[0].status).toBe("connected");
+    expect(context.automationServerUrl).toBe("https://tasks.example.com");
+  });
+
+  it("treats empty automation server URL as null", () => {
+    const input = sources();
+    input.automationServerUrl = "   ";
+    expect(buildAiContext(input).automationServerUrl).toBeNull();
+  });
+
+  it("keeps only the latest frames and recent alerts", () => {
+    const input = sources();
+    input.frames = Array.from({ length: 40 }, (_, index) => ({
+      timestamp: index,
+      sessionId: "session-1",
+      direction: "tx",
+      summary: `frame-${index}`,
+      status: "ok",
+    }));
+    const context = buildAiContext(input);
+    expect(context.recentFrames).toHaveLength(30);
+    expect(context.recentFrames[0].summary).toBe("frame-10");
+    expect(context.recentFrames.at(-1)?.summary).toBe("frame-39");
+  });
+});
+
+describe("normalizeAiConfig", () => {
+  it("fills missing nested fields with safe defaults", () => {
+    const normalized = normalizeAiConfig({
+      enabled: true,
+      provider: { baseUrl: "https://api.deepseek.com", model: "deepseek-chat" } as never,
+      capabilities: { ssh: false } as never,
+    });
+    expect(normalized.enabled).toBe(true);
+    expect(normalized.provider.timeoutMs).toBe(DEFAULT_AI_CONFIG.provider.timeoutMs);
+    expect(normalized.provider.maxTokens).toBeNull();
+    expect(normalized.capabilities.ssh).toBe(false);
+    expect(normalized.capabilities.workspace).toBe(true);
+    expect(normalized.autonomy).toBe("confirm");
+    expect(normalized.maxSteps).toBe(DEFAULT_AI_CONFIG.maxSteps);
+  });
+
+  it("clamps maxSteps and validates autonomy", () => {
+    const normalized = normalizeAiConfig({
+      autonomy: "full",
+      maxSteps: 999,
+    });
+    expect(normalized.autonomy).toBe("full");
+    expect(normalized.maxSteps).toBe(24);
+    expect(normalizeAiConfig({ autonomy: "weird" as never }).autonomy).toBe("confirm");
+  });
+});

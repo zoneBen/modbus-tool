@@ -2,6 +2,7 @@
 
 use tokio::sync::broadcast;
 
+use crate::ai::model::{AiDeltaEvent, AiDoneEvent, AiToolCallEvent, AiToolResultEvent};
 use crate::automation::model::{AutomationDoneEvent, AutomationLogEvent, AutomationStateEvent};
 use crate::model::{
     AlertEventDto, DebugDataDto, DebugStateDto, DefinitionSnapshotDto, FrameDto, NetworkDataDto,
@@ -40,6 +41,10 @@ pub enum AppEvent {
     AutomationLog(AutomationLogEvent),
     AutomationState(AutomationStateEvent),
     AutomationDone(AutomationDoneEvent),
+    AiDelta(AiDeltaEvent),
+    AiToolCall(AiToolCallEvent),
+    AiToolResult(AiToolResultEvent),
+    AiDone(AiDoneEvent),
 }
 
 pub type EventBus = broadcast::Sender<AppEvent>;

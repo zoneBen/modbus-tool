@@ -1,14 +1,14 @@
 mod arp;
 pub mod commands;
 mod database;
-mod discovery;
-mod dns;
+pub(crate) mod discovery;
+pub(crate) mod dns;
 pub mod event;
 mod file_diff;
 mod fileserver;
 mod fs_rename;
 mod hash;
-mod http_client;
+pub(crate) mod http_client;
 mod icmp;
 mod latency;
 mod md_pdf;
@@ -17,19 +17,19 @@ mod md_pdf_style;
 pub mod model;
 mod mqtt;
 mod ping;
-mod ports;
-mod public_ip;
+pub(crate) mod ports;
+pub(crate) mod public_ip;
 mod screenshot;
 mod search;
-mod secrets;
-mod snmp;
-mod speedtest;
-mod ssh;
+pub(crate) mod secrets;
+pub(crate) mod snmp;
+pub(crate) mod speedtest;
+pub(crate) mod ssh;
 mod ssh_mcp;
-mod ssh_session;
-mod ssl_cert;
+pub(crate) mod ssh_session;
+pub(crate) mod ssl_cert;
 mod tasks;
-mod telnet;
+pub(crate) mod telnet;
 mod text_codec;
 mod traceroute;
 
@@ -171,9 +171,4 @@ impl ToolsManager {
     pub fn shutdown(&self) {
         self.tasks.cancel_all();
     }
-}
-
-/// MCP-compatible SSH tool descriptors for the stdio server and future transports.
-pub fn mcp_tools() -> Vec<serde_json::Value> {
-    ssh_mcp::tools()
 }

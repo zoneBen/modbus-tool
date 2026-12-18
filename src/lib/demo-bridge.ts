@@ -1,4 +1,16 @@
 import type { AppEventMap, AppEventName, IpcApi } from "@/types/commands";
+import type {
+  AiAuditRecord,
+  AiChatRequest,
+  AiChatStart,
+  AiConfig,
+  AiConfigView,
+  AiConversationDetail,
+  AiConversationSummary,
+  AiProviderConfig,
+  AiReportDetail,
+  AiReportSummary,
+} from "@/types/ai";
 import { parse as parseYaml } from "yaml";
 import type {
   AutomationProject,
@@ -839,11 +851,17 @@ export function createDemoBridge(): IpcApi {
   async function saveTextFile(
     suggestedName: string,
     contents: string,
-    format: "csv" | "json" = "csv",
+    format: "csv" | "json" | "md" | "txt" = "csv",
   ): Promise<boolean> {
-    const blob = new Blob([contents], {
-      type: format === "json" ? "application/json;charset=utf-8" : "text/csv;charset=utf-8",
-    });
+    const mime =
+      format === "json"
+        ? "application/json;charset=utf-8"
+        : format === "md"
+          ? "text/markdown;charset=utf-8"
+          : format === "txt"
+            ? "text/plain;charset=utf-8"
+            : "text/csv;charset=utf-8";
+    const blob = new Blob([contents], { type: mime });
     const url = URL.createObjectURL(blob);
     const link = document.createElement("a");
     link.href = url;
@@ -3752,6 +3770,283 @@ connected
     };
   }
 
+  // -------------------------------------------------------------------------
+  // AI assistant demo (in-memory; simulates streaming + a read tool call).
+
+  const demoAiConversations = new Map<
+    string,
+    { summary: AiConversationSummary; messages: AiConversationDetail["messages"] }
+  >();
+  const demoAiRuns = new Map<
+    string,
+    { timers: ReturnType<typeof setTimeout>[]; cancelled: boolean; conversationId: string }
+  >();
+  const demoAiAudit: AiAuditRecord[] = [];
+  const demoAiReports: AiReportDetail[] = [];
+  let demoAiConfig: AiConfig = {
+    enabled: false,
+    mcpEnabled: false,
+    autonomy: "confirm",
+    provider: {
+      baseUrl: "https://api.deepseek.com",
+      model: "deepseek-chat",
+      timeoutMs: 120_000,
+      maxTokens: null,
+    },
+    capabilities: {
+      workspace: true,
+      scans: true,
+      networkTools: true,
+      ssh: true,
+      database: true,
+      mqtt: true,
+      automation: true,
+      fileserver: true,
+    },
+    maxSteps: 12,
+  };
+  let demoAiSequence = 0;
+
+  function demoAiNextId(prefix: string): string {
+    demoAiSequence += 1;
+    return `${prefix}-${Date.now().toString(36)}-${demoAiSequence}`;
+  }
+
+  function demoAiConfigView(): AiConfigView {
+    const apiKey = demoSecrets.get("ai.provider.apiKey") ?? "";
+    return { config: clone(demoAiConfig), apiKeyConfigured: apiKey.trim().length > 0 };
+  }
+
+  async function aiConfigGet(): Promise<AiConfigView> {
+    await demoWait(40);
+    return demoAiConfigView();
+  }
+
+  async function aiConfigSave(config: AiConfig): Promise<AiConfigView> {
+    demoAiConfig = clone(config);
+    return demoAiConfigView();
+  }
+
+  async function aiTestConnection(provider?: AiProviderConfig | null): Promise<string> {
+    const target = provider ?? demoAiConfig.provider;
+    if (!target.baseUrl.trim() || !target.model.trim()) {
+      throw new Error("请先填写 Base URL 与模型名称");
+    }
+    await demoWait(260);
+    return "连接成功（浏览器演示模式，未实际请求模型）";
+  }
+
+  async function aiChatSend(request: AiChatRequest): Promise<AiChatStart> {
+    if (!demoAiConfig.enabled) {
+      throw new Error("AI 助手未启用：请先在 设置 → AI 助手 中开启并配置提供方");
+    }
+    const text = request.message.trim();
+    if (!text) throw new Error("消息不能为空");
+    let conversation = request.conversationId
+      ? demoAiConversations.get(request.conversationId)
+      : undefined;
+    const now = Date.now();
+    if (!conversation) {
+      const id = demoAiNextId("demo-conv");
+      conversation = {
+        summary: {
+          id,
+          title: text.slice(0, 32),
+          createdAtMs: now,
+          updatedAtMs: now,
+          messageCount: 0,
+        },
+        messages: [],
+      };
+      demoAiConversations.set(id, conversation);
+    }
+    const conv = conversation;
+    const conversationId = conv.summary.id;
+    conv.messages.push({
+      id: demoAiNextId("m"),
+      conversationId,
+      role: "user",
+      content: text,
+      createdAtMs: now,
+    });
+    conv.summary.messageCount = conv.messages.length;
+    conv.summary.updatedAtMs = now;
+    const runId = demoAiNextId("demo-run");
+    const callId = demoAiNextId("call-demo");
+    const timers: ReturnType<typeof setTimeout>[] = [];
+    const run = { timers, cancelled: false, conversationId };
+    demoAiRuns.set(runId, run);
+    const reply = `（演示模式模拟回复）已收到：“${text}”。\n\n桌面版会调用真实 OpenAI 兼容模型与软件内置工具完成诊断、确认与复测；浏览器演示模式仅展示事件流与界面。`;
+    timers.push(
+      setTimeout(() => {
+        if (run.cancelled) return;
+        emit("ai:tool_call", {
+          runId,
+          conversationId,
+          callId,
+          name: "workspace_snapshot",
+          feature: "workspace",
+          risk: "read",
+          sensitive: false,
+          arguments: {},
+          summary: "workspace_snapshot {}",
+          needsApproval: false,
+          status: "running",
+        });
+      }, 120),
+    );
+    timers.push(
+      setTimeout(() => {
+        if (run.cancelled) return;
+        emit("ai:tool_result", {
+          runId,
+          conversationId,
+          callId,
+          name: "workspace_snapshot",
+          status: "ok",
+          output: JSON.stringify({ sessions: [], note: "demo" }),
+          elapsedMs: 24,
+          approved: null,
+        });
+        demoAiAudit.unshift({
+          id: demoAiAudit.length + 1,
+          runId,
+          conversationId,
+          callId,
+          toolName: "workspace_snapshot",
+          feature: "workspace",
+          risk: "read",
+          sensitive: false,
+          arguments: {},
+          result: JSON.stringify({ sessions: [], note: "demo" }),
+          status: "ok",
+          approved: null,
+          caller: "assistant",
+          elapsedMs: 24,
+          createdAtMs: Date.now(),
+        });
+      }, 360),
+    );
+    const chunks = reply.match(/[\s\S]{1,8}/g) ?? [reply];
+    chunks.forEach((chunk, index) => {
+      timers.push(
+        setTimeout(
+          () => {
+            if (run.cancelled) return;
+            emit("ai:delta", { runId, conversationId, delta: chunk });
+            if (index === chunks.length - 1) {
+              const ts = Date.now();
+              conv.messages.push({
+                id: demoAiNextId("m"),
+                conversationId,
+                role: "assistant",
+                content: reply,
+                toolCalls: [{ id: callId, name: "workspace_snapshot", arguments: "{}" }],
+                createdAtMs: ts,
+              });
+              conv.messages.push({
+                id: demoAiNextId("m"),
+                conversationId,
+                role: "tool",
+                content: JSON.stringify({ sessions: [], note: "demo" }),
+                toolCallId: callId,
+                name: "workspace_snapshot",
+                createdAtMs: ts,
+              });
+              conv.summary.messageCount = conv.messages.length;
+              conv.summary.updatedAtMs = ts;
+              emit("ai:done", { runId, conversationId, status: "completed", error: null });
+              demoAiRuns.delete(runId);
+            }
+          },
+          520 + index * 38,
+        ),
+      );
+    });
+    return { runId, conversationId };
+  }
+
+  async function aiChatStop(runId: string): Promise<boolean> {
+    const run = demoAiRuns.get(runId);
+    if (!run) return false;
+    run.cancelled = true;
+    for (const timer of run.timers) clearTimeout(timer);
+    demoAiRuns.delete(runId);
+    emit("ai:done", {
+      runId,
+      conversationId: run.conversationId,
+      status: "cancelled",
+      error: null,
+    });
+    return true;
+  }
+
+  async function aiApprovalRespond(): Promise<boolean> {
+    return false;
+  }
+
+  async function aiConversationsList(): Promise<AiConversationSummary[]> {
+    return Array.from(demoAiConversations.values())
+      .map((entry) => ({ ...entry.summary }))
+      .sort((a, b) => b.updatedAtMs - a.updatedAtMs);
+  }
+
+  async function aiConversationGet(id: string): Promise<AiConversationDetail> {
+    const entry = demoAiConversations.get(id);
+    if (!entry) throw new Error("会话不存在");
+    return {
+      ...entry.summary,
+      messages: clone(entry.messages),
+    };
+  }
+
+  async function aiConversationDelete(id: string): Promise<void> {
+    demoAiConversations.delete(id);
+  }
+
+  async function aiAuditList(limit?: number): Promise<AiAuditRecord[]> {
+    return clone(demoAiAudit.slice(0, limit ?? 200));
+  }
+
+  function reportSummary(report: AiReportDetail): AiReportSummary {
+    return {
+      id: report.id,
+      conversationId: report.conversationId,
+      title: report.title,
+      problem: report.problem,
+      rootCause: report.rootCause,
+      summary: report.summary,
+      relatedAlertIds: report.relatedAlertIds,
+      relatedHistoryIds: report.relatedHistoryIds,
+      createdAtMs: report.createdAtMs,
+    };
+  }
+
+  async function aiReportsList(query?: string): Promise<AiReportSummary[]> {
+    const needle = query?.trim().toLowerCase();
+    return demoAiReports
+      .filter((report) =>
+        !needle
+          ? true
+          : [report.title, report.problem, report.rootCause, report.summary, report.content]
+              .join(" ")
+              .toLowerCase()
+              .includes(needle),
+      )
+      .map(reportSummary);
+  }
+
+  async function aiReportGet(id: string): Promise<AiReportDetail> {
+    const report = demoAiReports.find((item) => item.id === id);
+    if (!report) throw new Error("诊断报告不存在");
+    return clone(report);
+  }
+
+  async function aiReportDelete(id: string): Promise<void> {
+    const index = demoAiReports.findIndex((item) => item.id === id);
+    if (index >= 0) demoAiReports.splice(index, 1);
+  }
+
   return {
     mode: "demo",
     boot,
@@ -3866,6 +4161,19 @@ connected
     automationRun,
     automationStop,
     automationRunsList,
+    aiConfigGet,
+    aiConfigSave,
+    aiTestConnection,
+    aiChatSend,
+    aiChatStop,
+    aiApprovalRespond,
+    aiConversationsList,
+    aiConversationGet,
+    aiConversationDelete,
+    aiAuditList,
+    aiReportsList,
+    aiReportGet,
+    aiReportDelete,
     pickSavePath,
     pickFile,
     pickDirectory,

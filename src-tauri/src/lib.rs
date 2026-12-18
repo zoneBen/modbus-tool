@@ -1,3 +1,4 @@
+mod ai;
 mod automation;
 mod commands;
 mod event;
@@ -93,6 +94,18 @@ fn forward(app: &tauri::AppHandle, event: AppEvent) {
         AppEvent::AutomationDone(payload) => {
             let _ = app.emit("automation:done", payload);
         }
+        AppEvent::AiDelta(payload) => {
+            let _ = app.emit("ai:delta", payload);
+        }
+        AppEvent::AiToolCall(payload) => {
+            let _ = app.emit("ai:tool_call", payload);
+        }
+        AppEvent::AiToolResult(payload) => {
+            let _ = app.emit("ai:tool_result", payload);
+        }
+        AppEvent::AiDone(payload) => {
+            let _ = app.emit("ai:done", payload);
+        }
     }
 }
 
@@ -149,6 +162,10 @@ pub fn run() {
                     .app_handle()
                     .try_state::<Arc<automation::AutomationManager>>()
                     .map(|state| state.inner().clone());
+                let ai = window
+                    .app_handle()
+                    .try_state::<Arc<ai::AiManager>>()
+                    .map(|state| state.inner().clone());
                 let manager = shutdown_manager.clone();
                 let network = shutdown_network.clone();
                 let scans = shutdown_scans.clone();
@@ -169,6 +186,9 @@ pub fn run() {
                     if let Some(automation) = automation {
                         automation.stop_all();
                     }
+                    if let Some(ai) = ai {
+                        ai.stop_all();
+                    }
                 });
             }
         })
@@ -181,7 +201,24 @@ pub fn run() {
                 automation::AutomationManager::new(&app_data_dir, setup_bus.clone())
                     .map_err(|error| std::io::Error::other(error.detail))?,
             );
-            app.manage(automation_manager);
+            app.manage(automation_manager.clone());
+            let state = app.state::<AppState>();
+            let ai_store = ai::open_store(&app_data_dir).map_err(std::io::Error::other)?;
+            let ai_runtime = ai::runtime::AiRuntime {
+                sessions: state.manager.clone(),
+                scans: state.scans.clone(),
+                network: state.network.clone(),
+                tools: state.tools.clone(),
+                fileserver: state.fileserver.clone(),
+                mqtt: state.mqtt.clone(),
+                ssh: state.ssh.clone(),
+                database: state.database.clone(),
+                automation: automation_manager.clone(),
+                bus: setup_bus.clone(),
+                app_data_dir: app_data_dir.clone(),
+                store: ai_store,
+            };
+            app.manage(Arc::new(ai::AiManager::new(ai_runtime)));
             let handle = app.handle().clone();
             let mut receiver = setup_bus.subscribe();
             tauri::async_runtime::spawn(async move {
@@ -320,6 +357,19 @@ pub fn run() {
             automation::commands::automation_run,
             automation::commands::automation_stop,
             automation::commands::automation_runs_list,
+            ai::ai_config_get,
+            ai::ai_config_save,
+            ai::ai_test_connection,
+            ai::ai_chat_send,
+            ai::ai_chat_stop,
+            ai::ai_approval_respond,
+            ai::ai_conversations_list,
+            ai::ai_conversation_get,
+            ai::ai_conversation_delete,
+            ai::ai_audit_list,
+            ai::ai_reports_list,
+            ai::ai_report_get,
+            ai::ai_report_delete,
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");

@@ -202,7 +202,7 @@ onMounted(async () => {
         <Input
           v-model="serverUrl"
           class="numeric h-7 rounded-md border-hairline-strong bg-well text-[10.5px]"
-          placeholder="http://dtct-tool.mrcong.cn:300"
+          placeholder="https://tasks.example.com"
         />
         <p class="text-[9.5px] leading-relaxed text-muted-foreground">
           {{ t("automation.settings.serverUrlHint") }}

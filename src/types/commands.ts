@@ -1,4 +1,20 @@
 import type {
+  AiAuditRecord,
+  AiChatRequest,
+  AiChatStart,
+  AiConfig,
+  AiConfigView,
+  AiConversationDetail,
+  AiConversationSummary,
+  AiDeltaEvent,
+  AiDoneEvent,
+  AiProviderConfig,
+  AiReportDetail,
+  AiReportSummary,
+  AiToolCallEvent,
+  AiToolResultEvent,
+} from "./ai";
+import type {
   AutomationDoneEvent,
   AutomationLogEvent,
   AutomationProject,
@@ -147,7 +163,11 @@ export type AppEventName =
   | "ssh:transfer"
   | "automation:log"
   | "automation:state"
-  | "automation:done";
+  | "automation:done"
+  | "ai:delta"
+  | "ai:tool_call"
+  | "ai:tool_result"
+  | "ai:done";
 
 export interface AppEventMap {
   "session:data": DefinitionSnapshot;
@@ -172,6 +192,10 @@ export interface AppEventMap {
   "automation:log": AutomationLogEvent;
   "automation:state": AutomationStateEvent;
   "automation:done": AutomationDoneEvent;
+  "ai:delta": AiDeltaEvent;
+  "ai:tool_call": AiToolCallEvent;
+  "ai:tool_result": AiToolResultEvent;
+  "ai:done": AiDoneEvent;
 }
 
 export interface IpcApi {
@@ -184,7 +208,11 @@ export interface IpcApi {
   disconnectSession(sessionId: string): Promise<void>;
   updateSession(sessionId: string, input: UpdateSessionInput): Promise<void>;
   writeSlaveValue(sessionId: string, input: SlaveValueInput): Promise<number>;
-  saveTextFile(suggestedName: string, contents: string, format?: "csv" | "json"): Promise<boolean>;
+  saveTextFile(
+    suggestedName: string,
+    contents: string,
+    format?: "csv" | "json" | "md" | "txt",
+  ): Promise<boolean>;
   openTextFile(): Promise<string | null>;
   setPolling(sessionId: string, enabled: boolean): Promise<void>;
   readOnce(sessionId: string, definitionId: string): Promise<void>;
@@ -330,6 +358,19 @@ export interface IpcApi {
   automationRun(input: RunTaskInput): Promise<RunInfo>;
   automationStop(runId: string): Promise<void>;
   automationRunsList(): Promise<RunInfo[]>;
+  aiConfigGet(): Promise<AiConfigView>;
+  aiConfigSave(config: AiConfig): Promise<AiConfigView>;
+  aiTestConnection(provider?: AiProviderConfig | null): Promise<string>;
+  aiChatSend(request: AiChatRequest): Promise<AiChatStart>;
+  aiChatStop(runId: string): Promise<boolean>;
+  aiApprovalRespond(runId: string, callId: string, approved: boolean): Promise<boolean>;
+  aiConversationsList(): Promise<AiConversationSummary[]>;
+  aiConversationGet(id: string): Promise<AiConversationDetail>;
+  aiConversationDelete(id: string): Promise<void>;
+  aiAuditList(limit?: number): Promise<AiAuditRecord[]>;
+  aiReportsList(query?: string): Promise<AiReportSummary[]>;
+  aiReportGet(id: string): Promise<AiReportDetail>;
+  aiReportDelete(id: string): Promise<void>;
   on<K extends AppEventName>(
     event: K,
     handler: (payload: AppEventMap[K]) => void,

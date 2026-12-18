@@ -15,6 +15,7 @@ import {
   Server,
   Settings2,
   ShieldCheck,
+  Sparkles,
   Sun,
   Terminal,
   Upload,
@@ -29,6 +30,7 @@ import { useSettingsStore } from "@/stores/settings";
 
 type RailView =
   | "workspace"
+  | "ai"
   | "network"
   | "scan"
   | "alerts"
@@ -53,6 +55,7 @@ withDefaults(
 
 const emit = defineEmits<{
   (event: "open-workspace"): void;
+  (event: "open-ai"): void;
   (event: "open-settings"): void;
   (event: "open-network"): void;
   (event: "open-scan"): void;
@@ -116,6 +119,29 @@ const { t } = useI18n();
             </button>
           </TooltipTrigger>
           <TooltipContent side="right">{{ t("nav.workspace") }}</TooltipContent>
+        </Tooltip>
+
+        <Tooltip>
+          <TooltipTrigger as-child>
+            <button
+              type="button"
+              class="relative flex size-10 items-center justify-center rounded-xl transition-colors"
+              :class="
+                activeView === 'ai'
+                  ? 'bg-signal/10 text-signal'
+                  : 'text-muted-foreground hover:bg-overlay-3 hover:text-foreground'
+              "
+              :aria-label="t('nav.ai')"
+              @click="emit('open-ai')"
+            >
+              <span
+                v-if="activeView === 'ai'"
+                class="absolute -left-[10px] h-5 w-[2px] rounded-full bg-signal"
+              />
+              <Sparkles class="size-[18px]" />
+            </button>
+          </TooltipTrigger>
+          <TooltipContent side="right">{{ t("nav.ai") }}</TooltipContent>
         </Tooltip>
 
         <Tooltip>

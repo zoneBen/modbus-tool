@@ -1,0 +1,499 @@
+//! Built-in AI assistant backend: configuration, conversations, agent runs,
+//! unified tool registry usage, audit and diagnosis report knowledge base.
+
+pub mod agent;
+pub mod model;
+pub mod provider;
+pub mod redact;
+pub mod runtime;
+pub mod store;
+pub mod tools;
+
+use std::collections::HashMap;
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex};
+use std::time::Instant;
+
+use serde_json::Value;
+use tauri::{AppHandle, Manager, State};
+use tokio::sync::oneshot;
+
+use crate::tools::model::{ToolErrorDto, ToolResult};
+use crate::tools::secrets;
+
+use model::{
+    AiAuditInsert, AiAuditRecord, AiChatRequest, AiChatStart, AiConfig, AiConfigView,
+    AiConversationDetail, AiConversationSummary, AiProviderConfig, AiReportDetail, AiReportSummary,
+    AiUiContext, AutonomyMode, SECRET_API_KEY,
+};
+use runtime::{AiCancel, AiRuntime, ToolCallCtx};
+use store::AiStore;
+
+const CONFIG_FILE: &str = "config.json";
+
+fn ai_dir(app_data_dir: &Path) -> PathBuf {
+    app_data_dir.join("ai")
+}
+
+pub fn load_config(app_data_dir: &Path) -> AiConfig {
+    let path = ai_dir(app_data_dir).join(CONFIG_FILE);
+    std::fs::read_to_string(path)
+        .ok()
+        .and_then(|text| serde_json::from_str::<AiConfig>(&text).ok())
+        .unwrap_or_default()
+}
+
+pub fn save_config_file(app_data_dir: &Path, config: &AiConfig) -> Result<(), String> {
+    let dir = ai_dir(app_data_dir);
+    std::fs::create_dir_all(&dir).map_err(|error| format!("创建 AI 配置目录失败: {error}"))?;
+    let path = dir.join(CONFIG_FILE);
+    let temp = dir.join(".config.json.tmp");
+    let bytes = serde_json::to_vec_pretty(config)
+        .map_err(|error| format!("序列化 AI 配置失败: {error}"))?;
+    std::fs::write(&temp, bytes).map_err(|error| format!("写入 AI 配置失败: {error}"))?;
+    std::fs::rename(&temp, &path).map_err(|error| format!("保存 AI 配置失败: {error}"))?;
+    Ok(())
+}
+
+fn config_view(app_data_dir: &Path) -> AiConfigView {
+    let config = load_config(app_data_dir);
+    let api_key_configured = secrets::load(app_data_dir, SECRET_API_KEY)
+        .ok()
+        .flatten()
+        .map(|value| !value.trim().is_empty())
+        .unwrap_or(false);
+    AiConfigView {
+        config,
+        api_key_configured,
+    }
+}
+
+/// Holds pending user approval channels keyed by `"{run_id}:{call_id}"`.
+#[derive(Default)]
+pub struct ApprovalBroker {
+    pending: Mutex<HashMap<String, oneshot::Sender<bool>>>,
+}
+
+impl ApprovalBroker {
+    pub(crate) fn register(&self, key: String) -> oneshot::Receiver<bool> {
+        let (sender, receiver) = oneshot::channel();
+        self.pending
+            .lock()
+            .unwrap_or_else(|poison| poison.into_inner())
+            .insert(key, sender);
+        receiver
+    }
+
+    pub(crate) fn remove(&self, key: &str) {
+        self.pending
+            .lock()
+            .unwrap_or_else(|poison| poison.into_inner())
+            .remove(key);
+    }
+
+    pub fn resolve(&self, run_id: &str, call_id: &str, approved: bool) -> bool {
+        let key = format!("{run_id}:{call_id}");
+        let sender = self
+            .pending
+            .lock()
+            .unwrap_or_else(|poison| poison.into_inner())
+            .remove(&key);
+        match sender {
+            Some(sender) => sender.send(approved).is_ok(),
+            None => false,
+        }
+    }
+}
+
+pub struct AiManager {
+    pub runtime: AiRuntime,
+    approvals: Arc<ApprovalBroker>,
+    runs: Mutex<HashMap<String, AiCancel>>,
+}
+
+impl AiManager {
+    pub fn new(runtime: AiRuntime) -> Self {
+        Self {
+            runtime,
+            approvals: Arc::new(ApprovalBroker::default()),
+            runs: Mutex::new(HashMap::new()),
+        }
+    }
+
+    fn api_key(&self) -> String {
+        secrets::load(&self.runtime.app_data_dir, SECRET_API_KEY)
+            .ok()
+            .flatten()
+            .unwrap_or_default()
+    }
+
+    pub fn send_chat(self: &Arc<Self>, request: AiChatRequest) -> Result<AiChatStart, String> {
+        let config = load_config(&self.runtime.app_data_dir);
+        if !config.enabled {
+            return Err("AI 助手未启用：请先在 设置 → AI 助手 中开启并配置提供方".to_owned());
+        }
+        if config.provider.base_url.trim().is_empty() || config.provider.model.trim().is_empty() {
+            return Err("请先在 设置 → AI 助手 中填写 Base URL 与模型名称".to_owned());
+        }
+        let message = request.message.trim().to_owned();
+        if message.is_empty() {
+            return Err("消息不能为空".to_owned());
+        }
+        let conversation_id = match request
+            .conversation_id
+            .map(|id| id.trim().to_owned())
+            .filter(|id| !id.is_empty())
+        {
+            Some(id) => {
+                if !self.runtime.store.conversation_exists(&id) {
+                    return Err("会话不存在或已删除".to_owned());
+                }
+                id
+            }
+            None => {
+                let title: String = message.chars().take(32).collect();
+                self.runtime.store.create_conversation(&title)?
+            }
+        };
+        self.runtime
+            .store
+            .append_message(&conversation_id, "user", &message, None, None, None)?;
+        let run_id = uuid::Uuid::new_v4().to_string();
+        let cancel = AiCancel::new();
+        self.runs
+            .lock()
+            .unwrap_or_else(|poison| poison.into_inner())
+            .insert(run_id.clone(), cancel.clone());
+        let args = agent::RunArgs {
+            run_id: run_id.clone(),
+            conversation_id: conversation_id.clone(),
+            config,
+            api_key: self.api_key(),
+            inventory: request.context,
+            cancel,
+        };
+        let runtime = self.runtime.clone();
+        let approvals = self.approvals.clone();
+        let manager = Arc::clone(self);
+        let run_id_for_task = run_id.clone();
+        tauri::async_runtime::spawn(async move {
+            if let Err(error) = agent::run(&runtime, &approvals, args).await {
+                tracing::warn!(%error, run_id = %run_id_for_task, "AI run ended with error");
+            }
+            manager.finish_run(&run_id_for_task);
+        });
+        Ok(AiChatStart {
+            run_id,
+            conversation_id,
+        })
+    }
+
+    pub fn stop(&self, run_id: &str) -> bool {
+        let cancel = self
+            .runs
+            .lock()
+            .unwrap_or_else(|poison| poison.into_inner())
+            .get(run_id)
+            .cloned();
+        match cancel {
+            Some(cancel) => {
+                cancel.cancel();
+                true
+            }
+            None => false,
+        }
+    }
+
+    pub fn stop_all(&self) {
+        let runs: Vec<AiCancel> = self
+            .runs
+            .lock()
+            .unwrap_or_else(|poison| poison.into_inner())
+            .drain()
+            .map(|(_, cancel)| cancel)
+            .collect();
+        for cancel in runs {
+            cancel.cancel();
+        }
+    }
+
+    fn finish_run(&self, run_id: &str) {
+        self.runs
+            .lock()
+            .unwrap_or_else(|poison| poison.into_inner())
+            .remove(run_id);
+    }
+
+    pub fn respond_approval(&self, run_id: &str, call_id: &str, approved: bool) -> bool {
+        self.approvals.resolve(run_id, call_id, approved)
+    }
+
+    pub async fn test_connection(
+        &self,
+        provider_override: Option<AiProviderConfig>,
+    ) -> Result<String, String> {
+        let config = load_config(&self.runtime.app_data_dir);
+        let provider = provider_override.unwrap_or(config.provider);
+        let client = provider::ProviderClient::from_config(&provider, self.api_key())?;
+        let messages = vec![provider::ChatMessage::user(
+            "Reply with the single word: ok",
+        )];
+        let cancel = AiCancel::new();
+        let mut on_delta = |_: &str| {};
+        let reply = client
+            .complete(&messages, &[], &cancel, &mut on_delta)
+            .await?;
+        if reply.content.trim().is_empty() {
+            Ok("连接成功".to_owned())
+        } else {
+            Ok(format!(
+                "连接成功：{}",
+                redact::truncate_text(reply.content.trim(), 120)
+            ))
+        }
+    }
+}
+
+/// Execute a tool call for an external MCP client (no interactive approval
+/// channel). Writes are only allowed when autonomy is `full`; everything is
+/// audited with caller = "mcp".
+pub async fn mcp_call_tool(
+    runtime: &AiRuntime,
+    config: &AiConfig,
+    name: &str,
+    args: Value,
+) -> Result<Value, String> {
+    let Some(def) = tools::find_def(name) else {
+        return Err(format!("未知工具: {name}"));
+    };
+    if !def.feature.allows(&config.capabilities) {
+        return Err(format!("工具 {} 已在设置中关闭", def.name));
+    }
+    let risk = tools::risk_for(&def, &args);
+    if risk.requires_approval() && !matches!(config.autonomy, AutonomyMode::Full) {
+        let _ = runtime.store.insert_audit(&AiAuditInsert {
+            run_id: String::new(),
+            conversation_id: String::new(),
+            call_id: String::new(),
+            tool_name: def.name.to_owned(),
+            feature: def.feature.key().to_owned(),
+            risk: risk.as_str().to_owned(),
+            sensitive: risk.is_sensitive(),
+            arguments: redact::truncate_text(&redact::scrub(&args.to_string()), 2_000),
+            result: "blocked: MCP write requires full autonomy".to_owned(),
+            status: "denied".to_owned(),
+            approved: Some(false),
+            caller: "mcp".to_owned(),
+            elapsed_ms: 0,
+        });
+        return Err(
+            "该操作需要人工确认，但外部 MCP 模式无法弹出授权窗口。请在 设置 → AI 助手 将自主级别设为「完全权限」（建议仅用于测试环境），或在应用内通过 AI 助手执行并确认。"
+                .to_owned(),
+        );
+    }
+    let cancel = AiCancel::new();
+    let inventory = AiUiContext::default();
+    let ctx = ToolCallCtx {
+        inventory: &inventory,
+        allow_raw_credentials: true,
+        cancel: &cancel,
+        conversation_id: "",
+    };
+    let started = Instant::now();
+    let result = tools::dispatch(runtime, &ctx, def.name, args.clone()).await;
+    let elapsed_ms = started.elapsed().as_millis() as u64;
+    let (status, raw_output) = match &result {
+        Ok(value) => (
+            "ok",
+            serde_json::to_string(&value).unwrap_or_else(|_| "null".to_owned()),
+        ),
+        Err(error) => ("error", error.clone()),
+    };
+    let _ = runtime.store.insert_audit(&AiAuditInsert {
+        run_id: String::new(),
+        conversation_id: String::new(),
+        call_id: String::new(),
+        tool_name: def.name.to_owned(),
+        feature: def.feature.key().to_owned(),
+        risk: risk.as_str().to_owned(),
+        sensitive: risk.is_sensitive(),
+        arguments: redact::truncate_text(&redact::scrub(&args.to_string()), 2_000),
+        result: redact::truncate_text(&redact::scrub(&raw_output), 3_000),
+        status: status.to_owned(),
+        approved: if risk.requires_approval() {
+            Some(true)
+        } else {
+            None
+        },
+        caller: "mcp".to_owned(),
+        elapsed_ms,
+    });
+    result
+}
+
+// ---------------------------------------------------------------------------
+// Tauri commands
+
+fn ai_error(detail: impl Into<String>) -> ToolErrorDto {
+    ToolErrorDto::new("aiError", detail)
+}
+
+fn app_data_dir(app: &AppHandle) -> ToolResult<PathBuf> {
+    app.path()
+        .app_data_dir()
+        .map_err(|error| ToolErrorDto::new("aiError", error.to_string()))
+}
+
+#[tauri::command]
+pub fn ai_config_get(app: AppHandle) -> ToolResult<AiConfigView> {
+    let dir = app_data_dir(&app)?;
+    Ok(config_view(&dir))
+}
+
+#[tauri::command]
+pub fn ai_config_save(app: AppHandle, config: AiConfig) -> ToolResult<AiConfigView> {
+    let dir = app_data_dir(&app)?;
+    save_config_file(&dir, &config).map_err(ai_error)?;
+    Ok(config_view(&dir))
+}
+
+#[tauri::command]
+pub async fn ai_test_connection(
+    manager: State<'_, Arc<AiManager>>,
+    provider: Option<AiProviderConfig>,
+) -> ToolResult<String> {
+    manager
+        .inner()
+        .test_connection(provider)
+        .await
+        .map_err(ai_error)
+}
+
+#[tauri::command]
+pub fn ai_chat_send(
+    manager: State<'_, Arc<AiManager>>,
+    request: AiChatRequest,
+) -> ToolResult<AiChatStart> {
+    let manager = Arc::clone(manager.inner());
+    manager.send_chat(request).map_err(ai_error)
+}
+
+#[tauri::command]
+pub fn ai_chat_stop(manager: State<'_, Arc<AiManager>>, run_id: String) -> bool {
+    manager.stop(&run_id)
+}
+
+#[tauri::command]
+pub fn ai_approval_respond(
+    manager: State<'_, Arc<AiManager>>,
+    run_id: String,
+    call_id: String,
+    approved: bool,
+) -> bool {
+    manager.respond_approval(&run_id, &call_id, approved)
+}
+
+#[tauri::command]
+pub fn ai_conversations_list(manager: State<'_, Arc<AiManager>>) -> Vec<AiConversationSummary> {
+    manager.runtime.store.list_conversations()
+}
+
+#[tauri::command]
+pub fn ai_conversation_get(
+    manager: State<'_, Arc<AiManager>>,
+    id: String,
+) -> ToolResult<AiConversationDetail> {
+    manager
+        .runtime
+        .store
+        .get_conversation(&id)
+        .ok_or_else(|| ToolErrorDto::new("notFound", "会话不存在"))
+}
+
+#[tauri::command]
+pub fn ai_conversation_delete(manager: State<'_, Arc<AiManager>>, id: String) -> ToolResult<()> {
+    manager
+        .runtime
+        .store
+        .delete_conversation(&id)
+        .map_err(ai_error)
+}
+
+#[tauri::command]
+pub fn ai_audit_list(manager: State<'_, Arc<AiManager>>, limit: Option<u32>) -> Vec<AiAuditRecord> {
+    manager.runtime.store.list_audit(limit.unwrap_or(200))
+}
+
+#[tauri::command]
+pub fn ai_reports_list(
+    manager: State<'_, Arc<AiManager>>,
+    query: Option<String>,
+) -> Vec<AiReportSummary> {
+    manager.runtime.store.list_reports(query.as_deref())
+}
+
+#[tauri::command]
+pub fn ai_report_get(manager: State<'_, Arc<AiManager>>, id: String) -> ToolResult<AiReportDetail> {
+    manager
+        .runtime
+        .store
+        .get_report(&id)
+        .ok_or_else(|| ToolErrorDto::new("notFound", "诊断报告不存在"))
+}
+
+#[tauri::command]
+pub fn ai_report_delete(manager: State<'_, Arc<AiManager>>, id: String) -> ToolResult<()> {
+    manager.runtime.store.delete_report(&id).map_err(ai_error)
+}
+
+/// Build the AI store in the standard app data directory (used by tests and
+/// the standalone MCP server).
+pub fn open_store(app_data_dir: &Path) -> Result<Arc<AiStore>, String> {
+    AiStore::open(&ai_dir(app_data_dir)).map(Arc::new)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn saves_and_loads_config_roundtrip() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let config = AiConfig {
+            enabled: true,
+            mcp_enabled: true,
+            autonomy: AutonomyMode::Full,
+            provider: AiProviderConfig {
+                base_url: "https://api.deepseek.com".to_owned(),
+                model: "deepseek-chat".to_owned(),
+                ..Default::default()
+            },
+            capabilities: model::AiCapabilities {
+                ssh: false,
+                ..Default::default()
+            },
+            ..Default::default()
+        };
+        save_config_file(dir.path(), &config).expect("save");
+        let loaded = load_config(dir.path());
+        assert!(loaded.enabled);
+        assert!(loaded.mcp_enabled);
+        assert!(matches!(loaded.autonomy, AutonomyMode::Full));
+        assert_eq!(loaded.provider.model, "deepseek-chat");
+        assert!(!loaded.capabilities.ssh);
+        assert!(loaded.capabilities.workspace);
+        let view = config_view(dir.path());
+        assert!(!view.api_key_configured);
+    }
+
+    #[test]
+    fn default_config_is_safe() {
+        let config = AiConfig::default();
+        assert!(!config.enabled);
+        assert!(!config.mcp_enabled);
+        assert!(matches!(config.autonomy, AutonomyMode::Confirm));
+        assert!(config.capabilities.ssh);
+        assert!(config.capabilities.database);
+        assert!(config.capabilities.mqtt);
+    }
+}

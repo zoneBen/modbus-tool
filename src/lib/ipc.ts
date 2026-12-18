@@ -98,6 +98,18 @@ import type {
   DiffPatchApplyResult,
 } from "@/types/tools";
 import type {
+  AiAuditRecord,
+  AiChatRequest,
+  AiChatStart,
+  AiConfig,
+  AiConfigView,
+  AiConversationDetail,
+  AiConversationSummary,
+  AiProviderConfig,
+  AiReportDetail,
+  AiReportSummary,
+} from "@/types/ai";
+import type {
   AutomationProject,
   AutomationProjectInput,
   HistoryPage,
@@ -127,15 +139,19 @@ function createTauriBridge(): IpcApi {
     saveTextFile: async (
       suggestedName: string,
       contents: string,
-      format: "csv" | "json" = "csv",
+      format: "csv" | "json" | "md" | "txt" = "csv",
     ) => {
+      const filters =
+        format === "json"
+          ? [{ name: "JSON", extensions: ["json"] }]
+          : format === "md"
+            ? [{ name: "Markdown", extensions: ["md"] }]
+            : format === "txt"
+              ? [{ name: "Text", extensions: ["txt"] }]
+              : [{ name: "CSV", extensions: ["csv"] }];
       const path = await save({
         defaultPath: suggestedName,
-        filters: [
-          format === "json"
-            ? { name: "JSON", extensions: ["json"] }
-            : { name: "CSV", extensions: ["csv"] },
-        ],
+        filters,
       });
       if (!path) return false;
       await invoke<void>("save_text_file", { path, contents });
@@ -358,6 +374,23 @@ function createTauriBridge(): IpcApi {
     automationRun: (input: RunTaskInput) => invoke<RunInfo>("automation_run", { input }),
     automationStop: (runId: string) => invoke<void>("automation_stop", { runId }),
     automationRunsList: () => invoke<RunInfo[]>("automation_runs_list"),
+    aiConfigGet: () => invoke<AiConfigView>("ai_config_get"),
+    aiConfigSave: (config: AiConfig) => invoke<AiConfigView>("ai_config_save", { config }),
+    aiTestConnection: (provider?: AiProviderConfig | null) =>
+      invoke<string>("ai_test_connection", { provider: provider ?? null }),
+    aiChatSend: (request: AiChatRequest) => invoke<AiChatStart>("ai_chat_send", { request }),
+    aiChatStop: (runId: string) => invoke<boolean>("ai_chat_stop", { runId }),
+    aiApprovalRespond: (runId: string, callId: string, approved: boolean) =>
+      invoke<boolean>("ai_approval_respond", { runId, callId, approved }),
+    aiConversationsList: () => invoke<AiConversationSummary[]>("ai_conversations_list"),
+    aiConversationGet: (id: string) => invoke<AiConversationDetail>("ai_conversation_get", { id }),
+    aiConversationDelete: (id: string) => invoke<void>("ai_conversation_delete", { id }),
+    aiAuditList: (limit?: number) =>
+      invoke<AiAuditRecord[]>("ai_audit_list", { limit: limit ?? null }),
+    aiReportsList: (query?: string) =>
+      invoke<AiReportSummary[]>("ai_reports_list", { query: query ?? null }),
+    aiReportGet: (id: string) => invoke<AiReportDetail>("ai_report_get", { id }),
+    aiReportDelete: (id: string) => invoke<void>("ai_report_delete", { id }),
     on: async <K extends AppEventName>(
       event: K,
       handler: (payload: AppEventMap[K]) => void,

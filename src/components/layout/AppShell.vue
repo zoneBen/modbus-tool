@@ -38,7 +38,8 @@ import NetworkWorkspace from "@/components/network/NetworkWorkspace.vue";
 import ScanWorkspace from "@/components/scan/ScanWorkspace.vue";
 import EditSessionDialog from "@/components/session/EditSessionDialog.vue";
 import NewSessionDialog from "@/components/session/NewSessionDialog.vue";
-import SettingsDialog from "@/components/settings/SettingsDialog.vue";
+import AiWorkspace from "@/components/ai/AiWorkspace.vue";
+import SettingsPage from "@/components/settings/SettingsPage.vue";
 import { useRealtimeEvents } from "@/composables/useRealtimeEvents";
 import { buildAppConfig, parseAppConfig } from "@/lib/app-config";
 import type { AppConfigFile } from "@/lib/app-config";
@@ -67,6 +68,7 @@ const initialPageParam = initialParams.get("page");
 const initialTool = initialParams.get("tool");
 type PageView =
   | "workspace"
+  | "ai"
   | "network"
   | "scan"
   | "alerts"
@@ -78,7 +80,8 @@ type PageView =
   | "database"
   | "mqtt"
   | "fileserver"
-  | "screenshot";
+  | "screenshot"
+  | "settings";
 const initialPage: PageView =
   initialPageParam === "net-tools"
     ? "networkTools"
@@ -98,11 +101,15 @@ const initialPage: PageView =
                   ? "fileserver"
                   : initialPageParam === "screenshot"
                     ? "screenshot"
-                    : initialDialog === "network" ||
-                        initialDialog === "scan" ||
-                        initialDialog === "alerts"
-                      ? initialDialog
-                      : "workspace";
+                    : initialPageParam === "ai"
+                      ? "ai"
+                      : initialPageParam === "settings" || initialDialog === "settings"
+                        ? "settings"
+                        : initialDialog === "network" ||
+                            initialDialog === "scan" ||
+                            initialDialog === "alerts"
+                          ? initialDialog
+                          : "workspace";
 const page = ref<PageView>(initialPage);
 const automationHistoryId = ref<string | null>(null);
 
@@ -116,7 +123,6 @@ function openAutomationPage(): void {
   page.value = "automation";
 }
 const newSessionOpen = ref(initialDialog === "session");
-const settingsOpen = ref(initialDialog === "settings");
 const writeOpen = ref(false);
 const writeTarget = ref<WriteTarget | null>(null);
 const trendOpen = ref(false);
@@ -128,6 +134,7 @@ const importingConfig = ref(false);
 const pendingConfig = ref<AppConfigFile | null>(null);
 const railView = computed<
   | "workspace"
+  | "ai"
   | "network"
   | "scan"
   | "alerts"
@@ -143,7 +150,6 @@ const railView = computed<
   | "settings"
   | "about"
 >(() => {
-  if (settingsOpen.value) return "settings";
   if (aboutOpen.value) return "about";
   return page.value;
 });
@@ -335,7 +341,8 @@ function startResize(event: PointerEvent): void {
       <ActivityRail
         :active-view="railView"
         @open-workspace="page = 'workspace'"
-        @open-settings="settingsOpen = true"
+        @open-ai="page = 'ai'"
+        @open-settings="page = 'settings'"
         @open-network="page = 'network'"
         @open-scan="page = 'scan'"
         @open-alerts="page = 'alerts'"
@@ -396,6 +403,11 @@ function startResize(event: PointerEvent): void {
         </main>
       </template>
 
+      <AiWorkspace
+        v-else-if="page === 'ai'"
+        @open-settings="page = 'settings'"
+        @open-automation-history="openAutomationHistory"
+      />
       <NetworkWorkspace v-else-if="page === 'network'" />
       <ScanWorkspace v-else-if="page === 'scan'" />
       <AlertsWorkspace v-else-if="page === 'alerts'" />
@@ -411,12 +423,12 @@ function startResize(event: PointerEvent): void {
       <MqttTool v-else-if="page === 'mqtt'" />
       <FileServerTool v-else-if="page === 'fileserver'" />
       <ScreenshotWorkspace v-else-if="page === 'screenshot'" />
+      <SettingsPage v-else-if="page === 'settings'" @back="page = 'workspace'" />
     </div>
 
     <NewSessionDialog v-model:open="newSessionOpen" />
     <EditSessionDialog v-model:open="editSessionOpen" />
     <DebugDialog v-model:open="debugOpen" />
-    <SettingsDialog v-model:open="settingsOpen" />
     <WriteDialog v-model:open="writeOpen" :target="writeTarget" />
     <TrendOverlay v-model:open="trendOpen" />
     <AboutOverlay v-model:open="aboutOpen" />
