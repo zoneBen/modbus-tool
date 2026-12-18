@@ -3788,6 +3788,7 @@ connected
     mcpEnabled: false,
     autonomy: "confirm",
     provider: {
+      protocol: "openai",
       baseUrl: "https://api.deepseek.com",
       model: "deepseek-chat",
       timeoutMs: 120_000,

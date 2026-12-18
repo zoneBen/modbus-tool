@@ -41,7 +41,7 @@ pub fn definitions() -> Vec<ToolDef> {
         },
         ToolDef {
             name: "ssh_execute",
-            description: "Run a one-shot command on a configured host. Pass target = configured host name/id/IP (see ssh_targets); saved credentials are loaded locally, never ask the user for passwords. Raw host/username/password fields are only for external MCP clients.",
+            description: "Run a one-shot command on a configured host. Pass target = configured host name/id/IP (see ssh_targets); saved credentials are loaded locally, never ask the user for passwords. For commands that need root (apt-get install, systemctl restart, writing system paths), set sudo=true: the command is elevated via non-interactive `sudo -S` using the saved login password (do not prefix the command with sudo, and never ask the user for a sudo password). Raw host/username/password fields are only for external MCP clients.",
             feature: ToolFeature::Ssh,
             risk: ToolRisk::Sensitive,
             schema: || {
@@ -57,7 +57,18 @@ pub fn definitions() -> Vec<ToolDef> {
                         "keyPath": { "type": "string", "description": "External MCP only" },
                         "keyPassphrase": { "type": "string", "description": "External MCP only" },
                         "command": { "type": "string" },
-                        "timeoutMs": { "type": "integer", "default": 15000 }
+                        "sudo": {
+                            "type": "boolean",
+                            "default": false,
+                            "description": "Run with root privileges via non-interactive sudo using the saved login password. Also auto-detected when the command starts with sudo. Ignored when the target user is root."
+                        },
+                        "timeoutMs": {
+                            "type": "integer",
+                            "default": 15000,
+                            "minimum": 2000,
+                            "maximum": 600000,
+                            "description": "Command timeout in milliseconds; increase for installs/compiles (e.g. 300000)"
+                        }
                     },
                     "required": ["command"]
                 })
@@ -65,7 +76,7 @@ pub fn definitions() -> Vec<ToolDef> {
         },
         ToolDef {
             name: "ssh_connect",
-            description: "Open an interactive SSH shell session on a configured target using its saved credentials. Returns a sessionId for ssh_send/ssh_read. Raw credential fields are only for external MCP clients.",
+            description: "Open an interactive SSH shell session on a configured target using its saved credentials. Returns a sessionId for ssh_send/ssh_read. Interactive shells do not auto-elevate; use ssh_execute with sudo=true for privileged one-shot commands. Raw credential fields are only for external MCP clients.",
             feature: ToolFeature::Ssh,
             risk: ToolRisk::Active,
             schema: || {
@@ -401,6 +412,20 @@ fn ssh_targets_tool(
     Ok(json!({ "targets": targets }))
 }
 
+fn command_requests_sudo(command: &str) -> bool {
+    let trimmed = command.trim_start();
+    if trimmed == "sudo" || trimmed.starts_with("sudo ") || trimmed.starts_with("sudo\t") {
+        return true;
+    }
+    for part in trimmed.split_whitespace() {
+        if part.contains('=') && !part.starts_with('-') {
+            continue;
+        }
+        return part == "sudo";
+    }
+    false
+}
+
 fn raw_error() -> String {
     "内置助手中请使用 target 指定已配置主机（先调用 ssh_targets 查看可用主机）。凭据由本地安全存储加载，不要向用户索要密码或私钥口令。".to_owned()
 }
@@ -411,11 +436,20 @@ async fn ssh_execute_tool(
     args: Value,
 ) -> Result<Value, String> {
     let command = string_arg(&args, "command")?;
+    let explicit_sudo = args
+        .get("sudo")
+        .and_then(Value::as_bool)
+        .or_else(|| args.get("become").and_then(Value::as_bool))
+        .unwrap_or(false);
+    // Be forgiving when a model still prefixes the command with `sudo`: route
+    // it through the same non-interactive sudo elevation instead of letting it
+    // block on a password prompt.
+    let sudo = explicit_sudo || command_requests_sudo(&command);
     let timeout_ms = args
         .get("timeoutMs")
         .and_then(Value::as_u64)
         .unwrap_or(15_000)
-        .clamp(2_000, 60_000);
+        .clamp(2_000, 600_000);
     let input = if let Some(target) = optional_string(&args, "target") {
         let resolved = resolve_ssh_target(runtime, ctx.inventory, &target)?;
         SshInput {
@@ -428,10 +462,12 @@ async fn ssh_execute_tool(
             key_passphrase: resolved.key_passphrase,
             command,
             timeout_ms,
+            sudo,
         }
     } else if ctx.allow_raw_credentials {
         let mut input: SshInput = parse_args(args)?;
         input.timeout_ms = timeout_ms;
+        input.sudo = input.sudo || sudo;
         input
     } else {
         return Err(raw_error());
@@ -499,5 +535,24 @@ async fn ssh_connect_tool(
     match runtime.ssh.connect(input).await {
         Ok(state) => to_value(&state),
         Err(error) => Err(error_message(error)),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn detects_commands_that_already_request_sudo() {
+        assert!(command_requests_sudo("sudo apt-get install -y nginx"));
+        assert!(command_requests_sudo(
+            "  DEBIAN_FRONTEND=noninteractive sudo apt-get update"
+        ));
+        assert!(command_requests_sudo(
+            "LC_ALL=C FOO=1 sudo systemctl restart nginx"
+        ));
+        assert!(!command_requests_sudo("sudoers is a file"));
+        assert!(!command_requests_sudo("systemctl restart nginx"));
+        assert!(!command_requests_sudo("echo sudo"));
     }
 }

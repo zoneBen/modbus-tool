@@ -17,6 +17,7 @@ export function normalizeAiConfig(input: Partial<AiConfig> | null | undefined): 
     mcpEnabled: Boolean(input?.mcpEnabled ?? base.mcpEnabled),
     autonomy: input?.autonomy === "full" ? "full" : "confirm",
     provider: {
+      protocol: provider.protocol === "anthropic" ? "anthropic" : "openai",
       baseUrl: typeof provider.baseUrl === "string" ? provider.baseUrl : base.provider.baseUrl,
       model: typeof provider.model === "string" ? provider.model : base.provider.model,
       timeoutMs:

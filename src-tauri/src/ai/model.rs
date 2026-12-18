@@ -117,6 +117,10 @@ fn default_max_steps() -> u32 {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct AiProviderConfig {
+    /// "openai" (OpenAI-compatible /chat/completions, default) or "anthropic"
+    /// (Anthropic Messages API, compatible with Claude Code ANTHROPIC_BASE_URL).
+    #[serde(default)]
+    pub protocol: String,
     #[serde(default)]
     pub base_url: String,
     #[serde(default)]
@@ -130,6 +134,7 @@ pub struct AiProviderConfig {
 impl Default for AiProviderConfig {
     fn default() -> Self {
         Self {
+            protocol: String::new(),
             base_url: String::new(),
             model: String::new(),
             timeout_ms: default_ai_timeout_ms(),

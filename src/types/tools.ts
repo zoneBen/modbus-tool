@@ -460,6 +460,8 @@ export interface SshInput {
   keyPassphrase?: string;
   command: string;
   timeoutMs: number;
+  /** Elevate via non-interactive sudo using the login password. */
+  sudo?: boolean;
 }
 
 export interface SshResult {

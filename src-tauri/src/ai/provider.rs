@@ -9,6 +9,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use uuid::Uuid;
 
+use super::anthropic;
 use super::model::AiProviderConfig;
 use super::redact::safe_text;
 use super::runtime::AiCancel;
@@ -131,7 +132,14 @@ pub fn normalize_endpoint(base_url: &str) -> Result<String, String> {
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ProviderProtocol {
+    OpenAi,
+    Anthropic,
+}
+
 pub struct ProviderClient {
+    pub protocol: ProviderProtocol,
     pub endpoint: String,
     pub api_key: String,
     pub model: String,
@@ -141,11 +149,20 @@ pub struct ProviderClient {
 
 impl ProviderClient {
     pub fn from_config(config: &AiProviderConfig, api_key: String) -> Result<Self, String> {
-        let endpoint = normalize_endpoint(&config.base_url)?;
+        let protocol = if config.protocol.trim().eq_ignore_ascii_case("anthropic") {
+            ProviderProtocol::Anthropic
+        } else {
+            ProviderProtocol::OpenAi
+        };
+        let endpoint = match protocol {
+            ProviderProtocol::OpenAi => normalize_endpoint(&config.base_url)?,
+            ProviderProtocol::Anthropic => anthropic::normalize_endpoint(&config.base_url)?,
+        };
         if config.model.trim().is_empty() {
             return Err("未配置 LLM 模型名称（设置 → AI 助手）".to_owned());
         }
         Ok(Self {
+            protocol,
             endpoint,
             api_key,
             model: config.model.trim().to_owned(),
@@ -183,79 +200,15 @@ impl ProviderClient {
         if cancel.is_cancelled() {
             return Err(CANCELLED.to_owned());
         }
-        let body = self.request_body(messages, tools);
         let timeout = Duration::from_millis(self.timeout_ms.clamp(10_000, 600_000));
         let request_future = async {
-            let client = reqwest::Client::builder()
-                .connect_timeout(Duration::from_secs(15))
-                .build()
-                .map_err(|error| format!("创建 LLM HTTP 客户端失败: {error}"))?;
-            let mut request = client
-                .post(&self.endpoint)
-                .header(CONTENT_TYPE, "application/json")
-                .json(&body);
-            if !self.api_key.trim().is_empty() {
-                request = request.bearer_auth(self.api_key.trim());
-            }
-            let response = request
-                .send()
-                .await
-                .map_err(|error| format!("请求 LLM 失败: {error}"))?;
-            let status = response.status();
-            let content_type = response
-                .headers()
-                .get(CONTENT_TYPE)
-                .and_then(|value| value.to_str().ok())
-                .unwrap_or_default()
-                .to_lowercase();
-            if !status.is_success() {
-                let text = response.text().await.unwrap_or_default();
-                return Err(format!(
-                    "LLM 返回 HTTP {}: {}",
-                    status.as_u16(),
-                    safe_text(text.trim(), 800)
-                ));
-            }
-            if content_type.contains("text/event-stream") {
-                let mut stream = response.bytes_stream();
-                // Keep raw bytes until a full line arrives so multi-byte UTF-8
-                // characters split across network chunks are not corrupted.
-                let mut buffer: Vec<u8> = Vec::new();
-                let mut accumulator = StreamAccumulator::default();
-                'stream: loop {
-                    let next = tokio::select! {
-                        _ = cancel.cancelled() => return Err(CANCELLED.to_owned()),
-                        chunk = stream.next() => chunk,
-                    };
-                    let Some(chunk) = next else {
-                        break;
-                    };
-                    let chunk = chunk.map_err(|error| format!("读取 LLM 流失败: {error}"))?;
-                    buffer.extend_from_slice(&chunk);
-                    while let Some(index) = buffer.iter().position(|byte| *byte == b'\n') {
-                        let raw_line: Vec<u8> = buffer.drain(..=index).collect();
-                        let line = String::from_utf8_lossy(&raw_line);
-                        let line = line.trim_end_matches(['\r', '\n']);
-                        if process_sse_line(line, &mut accumulator, on_delta)? {
-                            break 'stream;
-                        }
-                    }
+            match self.protocol {
+                ProviderProtocol::OpenAi => {
+                    self.send_openai(messages, tools, cancel, on_delta).await
                 }
-                if !buffer.is_empty() {
-                    let line = String::from_utf8_lossy(&buffer);
-                    let _ = process_sse_line(
-                        line.trim_end_matches(['\r', '\n']),
-                        &mut accumulator,
-                        on_delta,
-                    )?;
+                ProviderProtocol::Anthropic => {
+                    self.send_anthropic(messages, tools, cancel, on_delta).await
                 }
-                Ok(accumulator.finish())
-            } else {
-                let text = response
-                    .text()
-                    .await
-                    .map_err(|error| format!("读取 LLM 响应失败: {error}"))?;
-                parse_completion_text(&text)
             }
         };
         match tokio::time::timeout(timeout, request_future).await {
@@ -264,6 +217,176 @@ impl ProviderClient {
                 "LLM 请求超时（{} ms），可在设置中调大超时时间",
                 self.timeout_ms
             )),
+        }
+    }
+
+    async fn send_openai(
+        &self,
+        messages: &[ChatMessage],
+        tools: &[Value],
+        cancel: &AiCancel,
+        on_delta: &mut (dyn FnMut(&str) + Send),
+    ) -> Result<ChatMessage, String> {
+        let body = self.request_body(messages, tools);
+        let client = reqwest::Client::builder()
+            .connect_timeout(Duration::from_secs(15))
+            .build()
+            .map_err(|error| format!("创建 LLM HTTP 客户端失败: {error}"))?;
+        let mut request = client
+            .post(&self.endpoint)
+            .header(CONTENT_TYPE, "application/json")
+            .json(&body);
+        if !self.api_key.trim().is_empty() {
+            request = request.bearer_auth(self.api_key.trim());
+        }
+        let response = request
+            .send()
+            .await
+            .map_err(|error| format!("请求 LLM 失败: {error}"))?;
+        let status = response.status();
+        let content_type = response
+            .headers()
+            .get(CONTENT_TYPE)
+            .and_then(|value| value.to_str().ok())
+            .unwrap_or_default()
+            .to_lowercase();
+        if !status.is_success() {
+            let text = response.text().await.unwrap_or_default();
+            return Err(format!(
+                "LLM 返回 HTTP {}: {}",
+                status.as_u16(),
+                safe_text(text.trim(), 800)
+            ));
+        }
+        if content_type.contains("text/event-stream") {
+            let mut stream = response.bytes_stream();
+            // Keep raw bytes until a full line arrives so multi-byte UTF-8
+            // characters split across network chunks are not corrupted.
+            let mut buffer: Vec<u8> = Vec::new();
+            let mut accumulator = StreamAccumulator::default();
+            'stream: loop {
+                let next = tokio::select! {
+                    _ = cancel.cancelled() => return Err(CANCELLED.to_owned()),
+                    chunk = stream.next() => chunk,
+                };
+                let Some(chunk) = next else {
+                    break;
+                };
+                let chunk = chunk.map_err(|error| format!("读取 LLM 流失败: {error}"))?;
+                buffer.extend_from_slice(&chunk);
+                while let Some(index) = buffer.iter().position(|byte| *byte == b'\n') {
+                    let raw_line: Vec<u8> = buffer.drain(..=index).collect();
+                    let line = String::from_utf8_lossy(&raw_line);
+                    let line = line.trim_end_matches(['\r', '\n']);
+                    if process_sse_line(line, &mut accumulator, on_delta)? {
+                        break 'stream;
+                    }
+                }
+            }
+            if !buffer.is_empty() {
+                let line = String::from_utf8_lossy(&buffer);
+                let _ = process_sse_line(
+                    line.trim_end_matches(['\r', '\n']),
+                    &mut accumulator,
+                    on_delta,
+                )?;
+            }
+            Ok(accumulator.finish())
+        } else {
+            let text = response
+                .text()
+                .await
+                .map_err(|error| format!("读取 LLM 响应失败: {error}"))?;
+            parse_completion_text(&text)
+        }
+    }
+
+    async fn send_anthropic(
+        &self,
+        messages: &[ChatMessage],
+        tools: &[Value],
+        cancel: &AiCancel,
+        on_delta: &mut (dyn FnMut(&str) + Send),
+    ) -> Result<ChatMessage, String> {
+        let body = anthropic::build_request_body(
+            &self.model,
+            self.max_tokens.unwrap_or(anthropic::DEFAULT_MAX_TOKENS),
+            messages,
+            tools,
+        );
+        let client = reqwest::Client::builder()
+            .connect_timeout(Duration::from_secs(15))
+            .build()
+            .map_err(|error| format!("创建 LLM HTTP 客户端失败: {error}"))?;
+        let mut request = client
+            .post(&self.endpoint)
+            .header(CONTENT_TYPE, "application/json")
+            .header("anthropic-version", anthropic::ANTHROPIC_VERSION)
+            .json(&body);
+        if !self.api_key.trim().is_empty() {
+            let key = self.api_key.trim();
+            // Claude Code style proxies use ANTHROPIC_AUTH_TOKEN (Bearer), while
+            // the official API expects x-api-key. Send both for compatibility.
+            request = request.header("x-api-key", key).bearer_auth(key);
+        }
+        let response = request
+            .send()
+            .await
+            .map_err(|error| format!("请求 LLM 失败: {error}"))?;
+        let status = response.status();
+        let content_type = response
+            .headers()
+            .get(CONTENT_TYPE)
+            .and_then(|value| value.to_str().ok())
+            .unwrap_or_default()
+            .to_lowercase();
+        if !status.is_success() {
+            let text = response.text().await.unwrap_or_default();
+            return Err(format!(
+                "LLM 返回 HTTP {}: {}",
+                status.as_u16(),
+                safe_text(text.trim(), 800)
+            ));
+        }
+        let mut forward = |text: &str| on_delta(text);
+        if content_type.contains("text/event-stream") {
+            let mut stream = response.bytes_stream();
+            let mut buffer: Vec<u8> = Vec::new();
+            let mut accumulator = anthropic::StreamAccumulator::default();
+            'stream: loop {
+                let next = tokio::select! {
+                    _ = cancel.cancelled() => return Err(CANCELLED.to_owned()),
+                    chunk = stream.next() => chunk,
+                };
+                let Some(chunk) = next else {
+                    break;
+                };
+                let chunk = chunk.map_err(|error| format!("读取 LLM 流失败: {error}"))?;
+                buffer.extend_from_slice(&chunk);
+                while let Some(index) = buffer.iter().position(|byte| *byte == b'\n') {
+                    let raw_line: Vec<u8> = buffer.drain(..=index).collect();
+                    let line = String::from_utf8_lossy(&raw_line);
+                    let line = line.trim_end_matches(['\r', '\n']);
+                    if anthropic::process_sse_line(line, &mut accumulator, &mut forward)? {
+                        break 'stream;
+                    }
+                }
+            }
+            if !buffer.is_empty() {
+                let line = String::from_utf8_lossy(&buffer);
+                let _ = anthropic::process_sse_line(
+                    line.trim_end_matches(['\r', '\n']),
+                    &mut accumulator,
+                    &mut forward,
+                )?;
+            }
+            Ok(accumulator.finish())
+        } else {
+            let text = response
+                .text()
+                .await
+                .map_err(|error| format!("读取 LLM 响应失败: {error}"))?;
+            anthropic::parse_non_stream(&text, &mut forward)
         }
     }
 }

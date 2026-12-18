@@ -42,6 +42,8 @@
 
 应用内 AI 助手优先通过 `ssh_targets` / `automation_projects_list` / `db_targets` 识别已配置目标名称，凭据由本地加密凭据库按目标加载，模型上下文中不包含密码。外部 MCP 模式仍兼容直接传入 `host` / `username` 等参数。
 
+`ssh_execute` 支持 `sudo: true`（也接受别名 `become: true`，命令以 `sudo` 开头时自动识别）：工具使用已保存的登录密码通过远端 `sudo -S` 非交互提权，密码经 SSH 通道标准输入发送，不写入远端命令行；超时 `timeoutMs` 最大 600000 ms，适合安装与编译类耗时命令。若主机使用密钥认证且未保存密码，需要远端配置免密 sudo，或改用密码认证并保存密码。
+
 ## 安全
 
 - SSH 连接接受主机密钥而不校验 `known_hosts`（诊断用途）；在不信任网络中使用时请评估风险。

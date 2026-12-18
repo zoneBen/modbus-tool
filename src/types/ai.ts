@@ -1,6 +1,9 @@
 export type AutonomyMode = "confirm" | "full";
 
+export type AiProtocol = "openai" | "anthropic";
+
 export interface AiProviderConfig {
+  protocol: AiProtocol;
   baseUrl: string;
   model: string;
   timeoutMs: number;
@@ -220,6 +223,7 @@ export const DEFAULT_AI_CONFIG: AiConfig = {
   mcpEnabled: false,
   autonomy: "confirm",
   provider: {
+    protocol: "openai",
     baseUrl: "https://api.deepseek.com",
     model: "deepseek-chat",
     timeoutMs: 120_000,
@@ -241,39 +245,58 @@ export const DEFAULT_AI_CONFIG: AiConfig = {
 export const AI_PROVIDER_PRESETS: ReadonlyArray<{
   id: string;
   label: string;
+  protocol: AiProtocol;
   baseUrl: string;
   model: string;
 }> = [
   {
     id: "deepseek",
     label: "DeepSeek",
+    protocol: "openai",
     baseUrl: "https://api.deepseek.com",
     model: "deepseek-chat",
   },
   {
     id: "qwen",
     label: "通义千问 (DashScope)",
+    protocol: "openai",
     baseUrl: "https://dashscope.aliyuncs.com/compatible-mode/v1",
     model: "qwen-plus",
   },
   {
     id: "moonshot",
     label: "Kimi (Moonshot)",
+    protocol: "openai",
     baseUrl: "https://api.moonshot.cn/v1",
     model: "moonshot-v1-8k",
   },
   {
     id: "zhipu",
     label: "智谱 GLM",
+    protocol: "openai",
     baseUrl: "https://open.bigmodel.cn/api/paas/v4",
     model: "glm-4-plus",
   },
-  { id: "openai", label: "OpenAI", baseUrl: "https://api.openai.com/v1", model: "gpt-4o-mini" },
+  {
+    id: "openai",
+    label: "OpenAI",
+    protocol: "openai",
+    baseUrl: "https://api.openai.com/v1",
+    model: "gpt-4o-mini",
+  },
   {
     id: "ollama",
     label: "Ollama (本地)",
+    protocol: "openai",
     baseUrl: "http://127.0.0.1:11434/v1",
     model: "qwen2.5:7b",
+  },
+  {
+    id: "opencode",
+    label: "OpenCode (Anthropic 兼容)",
+    protocol: "anthropic",
+    baseUrl: "https://opencode.ai/inference/go",
+    model: "deepseek-v4.1-flash",
   },
 ];
 

@@ -18,7 +18,12 @@ import { Input } from "@/components/ui/input";
 import { Switch } from "@/components/ui/switch";
 import { formatAiError, normalizeAiConfig } from "@/lib/ai-context";
 import { useAiStore } from "@/stores/ai";
-import { AI_CAPABILITY_KEYS, AI_PROVIDER_PRESETS, type AiCapabilityKey } from "@/types/ai";
+import {
+  AI_CAPABILITY_KEYS,
+  AI_PROVIDER_PRESETS,
+  type AiCapabilityKey,
+  type AiProtocol,
+} from "@/types/ai";
 
 const { t } = useI18n();
 const ai = useAiStore();
@@ -38,6 +43,17 @@ const presetOptions = computed(() => [
   ...AI_PROVIDER_PRESETS.map((preset) => ({ value: preset.id, label: preset.label })),
 ]);
 
+const protocolOptions = computed(() => [
+  { value: "openai", label: t("settingsPage.ai.protocolOpenai") },
+  { value: "anthropic", label: t("settingsPage.ai.protocolAnthropic") },
+]);
+
+function selectProtocol(value: string | number): void {
+  draft.value.provider.protocol = (
+    String(value) === "anthropic" ? "anthropic" : "openai"
+  ) as AiProtocol;
+}
+
 const capabilityItems = computed<Array<{ key: AiCapabilityKey; title: string; hint: string }>>(() =>
   AI_CAPABILITY_KEYS.map((key) => ({
     key,
@@ -51,6 +67,7 @@ function selectPreset(value: string | number): void {
   presetId.value = id;
   const preset = AI_PROVIDER_PRESETS.find((item) => item.id === id);
   if (!preset) return;
+  draft.value.provider.protocol = preset.protocol;
   draft.value.provider.baseUrl = preset.baseUrl;
   draft.value.provider.model = preset.model;
 }
@@ -154,6 +171,16 @@ onMounted(async () => {
           :model-value="presetId"
           :options="presetOptions"
           @update:model-value="selectPreset"
+        />
+      </div>
+      <div class="grid grid-cols-[150px_minmax(0,1fr)] items-center gap-3">
+        <label class="text-[12px] text-muted-foreground" for="ai-protocol">
+          {{ t("settingsPage.ai.protocol") }}
+        </label>
+        <FormSelect
+          :model-value="draft.provider.protocol"
+          :options="protocolOptions"
+          @update:model-value="selectProtocol"
         />
       </div>
       <div class="grid grid-cols-[150px_minmax(0,1fr)] items-center gap-3">

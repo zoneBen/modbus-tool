@@ -2,6 +2,7 @@
 //! unified tool registry usage, audit and diagnosis report knowledge base.
 
 pub mod agent;
+pub mod anthropic;
 pub mod model;
 pub mod provider;
 pub mod redact;

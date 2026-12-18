@@ -657,6 +657,11 @@ pub struct SshInput {
     pub command: String,
     #[serde(default = "default_ssh_timeout")]
     pub timeout_ms: u64,
+    /// Elevate the command with sudo using the login password (non-interactive
+    /// `sudo -S`), matching the automation engine's become behavior. `become`
+    /// is accepted as an alias for automation-style callers.
+    #[serde(default, alias = "become")]
+    pub sudo: bool,
 }
 
 fn default_ssh_port() -> u16 {

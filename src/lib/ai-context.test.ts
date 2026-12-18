@@ -97,12 +97,26 @@ describe("normalizeAiConfig", () => {
       capabilities: { ssh: false } as never,
     });
     expect(normalized.enabled).toBe(true);
+    expect(normalized.provider.protocol).toBe("openai");
     expect(normalized.provider.timeoutMs).toBe(DEFAULT_AI_CONFIG.provider.timeoutMs);
     expect(normalized.provider.maxTokens).toBeNull();
     expect(normalized.capabilities.ssh).toBe(false);
     expect(normalized.capabilities.workspace).toBe(true);
     expect(normalized.autonomy).toBe("confirm");
     expect(normalized.maxSteps).toBe(DEFAULT_AI_CONFIG.maxSteps);
+  });
+
+  it("keeps anthropic protocol when configured", () => {
+    const normalized = normalizeAiConfig({
+      provider: {
+        protocol: "anthropic",
+        baseUrl: "https://opencode.ai/inference/go",
+        model: "deepseek-v4.1-flash",
+        timeoutMs: 120000,
+        maxTokens: null,
+      },
+    });
+    expect(normalized.provider.protocol).toBe("anthropic");
   });
 
   it("clamps maxSteps and validates autonomy", () => {
