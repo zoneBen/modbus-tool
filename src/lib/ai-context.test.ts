@@ -125,7 +125,7 @@ describe("normalizeAiConfig", () => {
       maxSteps: 999,
     });
     expect(normalized.autonomy).toBe("full");
-    expect(normalized.maxSteps).toBe(24);
+    expect(normalized.maxSteps).toBe(100);
     expect(normalizeAiConfig({ autonomy: "weird" as never }).autonomy).toBe("confirm");
   });
 });

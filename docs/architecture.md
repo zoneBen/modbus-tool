@@ -96,7 +96,7 @@ loop {
 `src-tauri/src/ai/` 提供内置 AI 助手与外部 MCP 共用的工具层：
 
 - `model.rs` / `mod.rs`：配置（`ai/config.json`，API Key 存于现有加密 SecretStore 的 `ai.provider.apiKey`）、会话/消息/审计/诊断报告 SQLite（`ai/ai.db`）、审批通道与 Tauri 命令；事件 `ai:delta` / `ai:tool_call` / `ai:tool_result` / `ai:done`。
-- `provider.rs` / `anthropic.rs`：OpenAI 兼容 `/chat/completions` 与 Anthropic 兼容 `/v1/messages`（支持 Claude Code `ANTHROPIC_BASE_URL` 端点，如 OpenCode）两种协议；SSE 流式解析（按字节缓冲完整行，避免 UTF-8 跨分片损坏）、工具调用增量累积、取消令牌与超时。
+- `provider.rs` / `anthropic.rs`：OpenAI 兼容 `/chat/completions` 与 Anthropic 兼容 `/v1/messages`（支持 Claude Code `ANTHROPIC_BASE_URL` 端点，如 OpenCode）两种协议；SSE 流式解析（按字节缓冲完整行，避免 UTF-8 跨分片损坏）、工具调用增量累积、取消令牌与超时。请求携带 `modbus-tool/<版本>` User-Agent；Anthropic 协议额外携带 `anthropic-version`、`x-opencode-session`（取当前会话 ID，保证 OpenCode Go 路由与缓存）及 `x-api-key` / `Authorization: Bearer`。
 - `runtime.rs`：共享 Manager 依赖；按名称从 SSH 配置 / 自动化项目主机 / 数据库配置解析目标（如“展厅主机”），密码与私钥口令仅从本地 SecretStore 加载，不进入模型上下文。
 - `tools/`：统一 Tool Registry，按能力域（workspace / scans / networkTools / ssh / database / mqtt / automation / fileserver / knowledge）声明工具 schema、风险等级（read / active / write / sensitive）与处理器，直接复用现有 Manager 与校验；`secret_*` 不暴露。SSH 工具的 `ssh_execute` 支持 `sudo: true`（或命令以 `sudo` 开头自动识别），使用已保存登录密码通过远端 `sudo -S` 提权，密码经 SSH 标准输入传递，不写入远端命令行。
 - `agent.rs`：Agent 循环。注入脱敏后的配置快照（已配置主机、项目、会话、告警、报文摘要）；未知工具/禁用工具不执行；write/sensitive 在 `confirm` 模式下经审批通道等待用户确认，`full` 模式下自动执行但仍审计；工具输出经脱敏与截断后回填模型；每次工具调用（含拒绝）写入 `ai_audit`。

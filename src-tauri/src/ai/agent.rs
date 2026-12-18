@@ -22,7 +22,7 @@ use super::tools;
 const MAX_TOOL_OUTPUT_CHARS: usize = 12_000;
 const MAX_UI_RESULT_CHARS: usize = 6_000;
 const MAX_AUDIT_RESULT_CHARS: usize = 3_000;
-const MAX_STEPS_HARD_CAP: u32 = 24;
+const MAX_STEPS_HARD_CAP: u32 = 100;
 const APPROVAL_TIMEOUT_SECS: u64 = 600;
 
 pub struct RunArgs {
@@ -88,7 +88,8 @@ async fn execute(
     approvals: &Arc<ApprovalBroker>,
     args: &RunArgs,
 ) -> Result<(), String> {
-    let client = ProviderClient::from_config(&args.config.provider, args.api_key.clone())?;
+    let client = ProviderClient::from_config(&args.config.provider, args.api_key.clone())?
+        .with_session_id(args.conversation_id.clone());
     let mut messages: Vec<ChatMessage> = runtime
         .store
         .conversation_messages(&args.conversation_id)
@@ -527,6 +528,8 @@ mod tests {
     struct MockState {
         calls: Mutex<usize>,
         script: Vec<String>,
+        sessions: Mutex<Vec<String>>,
+        user_agents: Mutex<Vec<String>>,
     }
 
     fn tool_call_sse(id: &str, name: &str, arguments: &str) -> String {
@@ -553,8 +556,31 @@ mod tests {
 
     async fn mock_handler(
         State(state): State<Arc<MockState>>,
+        headers: axum::http::HeaderMap,
         Json(_body): Json<Value>,
     ) -> impl IntoResponse {
+        {
+            let session = headers
+                .get("x-opencode-session")
+                .and_then(|value| value.to_str().ok())
+                .unwrap_or_default()
+                .to_owned();
+            state
+                .sessions
+                .lock()
+                .unwrap_or_else(|poison| poison.into_inner())
+                .push(session);
+            let agent = headers
+                .get(axum::http::header::USER_AGENT)
+                .and_then(|value| value.to_str().ok())
+                .unwrap_or_default()
+                .to_owned();
+            state
+                .user_agents
+                .lock()
+                .unwrap_or_else(|poison| poison.into_inner())
+                .push(agent);
+        }
         let index = {
             let mut calls = state
                 .calls
@@ -576,7 +602,7 @@ mod tests {
         )
     }
 
-    async fn start_mock(script: Vec<String>) -> (String, TempDir) {
+    async fn start_mock(script: Vec<String>) -> (String, TempDir, Arc<MockState>) {
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
             .await
             .expect("bind mock");
@@ -584,17 +610,20 @@ mod tests {
         let state = Arc::new(MockState {
             calls: Mutex::new(0),
             script,
+            sessions: Mutex::new(Vec::new()),
+            user_agents: Mutex::new(Vec::new()),
         });
         let app = Router::new()
             .route("/v1/chat/completions", post(mock_handler))
             .route("/v1/messages", post(mock_handler))
-            .with_state(state);
+            .with_state(Arc::clone(&state));
         tokio::spawn(async move {
             let _ = axum::serve(listener, app).await;
         });
         (
             format!("http://127.0.0.1:{port}/v1"),
             tempfile::tempdir().expect("tempdir"),
+            state,
         )
     }
 
@@ -652,7 +681,7 @@ mod tests {
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     async fn streams_tool_call_then_final_answer() {
-        let (base_url, dir) = start_mock(vec![
+        let (base_url, dir, _mock) = start_mock(vec![
             tool_call_sse("call_1", "workspace_snapshot", "{}"),
             content_sse("诊断完成"),
         ])
@@ -718,13 +747,26 @@ mod tests {
             "data: {\"type\":\"message_stop\"}\n\n"
         )
         .to_owned();
-        let (base_url, dir) = start_mock(vec![tool_script, answer_script]).await;
+        let (base_url, dir, mock) = start_mock(vec![tool_script, answer_script]).await;
         let (runtime, _bus) = runtime(&dir);
         let mut args = run_args(&runtime, base_url, AutonomyMode::Confirm);
         args.config.provider.protocol = "anthropic".to_owned();
         let conversation_id = args.conversation_id.clone();
         let approvals = Arc::new(ApprovalBroker::default());
         run(&runtime, &approvals, args).await.expect("agent run");
+
+        let sessions = mock.sessions.lock().expect("sessions").clone();
+        assert_eq!(
+            sessions,
+            vec![conversation_id.clone(), conversation_id.clone()]
+        );
+        let user_agents = mock.user_agents.lock().expect("agents").clone();
+        assert_eq!(user_agents.len(), 2);
+        assert!(
+            user_agents
+                .iter()
+                .all(|agent| agent.starts_with("modbus-tool/"))
+        );
 
         let messages = runtime.store.conversation_messages(&conversation_id);
         let roles: Vec<&str> = messages
@@ -742,7 +784,7 @@ mod tests {
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     async fn write_tool_waits_for_approval_and_denial_is_audited() {
-        let (base_url, dir) = start_mock(vec![
+        let (base_url, dir, _mock) = start_mock(vec![
             tool_call_sse(
                 "call_write",
                 "session_disconnect",
@@ -794,7 +836,7 @@ mod tests {
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     async fn full_autonomy_auto_approves_writes_and_audits() {
-        let (base_url, dir) = start_mock(vec![
+        let (base_url, dir, _mock) = start_mock(vec![
             tool_call_sse(
                 "call_write",
                 "session_disconnect",

@@ -289,7 +289,7 @@ onMounted(async () => {
           v-model.number="draft.maxSteps"
           type="number"
           min="1"
-          max="24"
+          max="100"
           class="h-9 rounded-md border-hairline-strong bg-well text-[12px]"
         />
       </div>

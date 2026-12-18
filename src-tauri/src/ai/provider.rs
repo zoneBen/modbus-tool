@@ -145,6 +145,9 @@ pub struct ProviderClient {
     pub model: String,
     pub timeout_ms: u64,
     pub max_tokens: Option<u32>,
+    /// Stable per-conversation identifier sent as `x-opencode-session` so
+    /// OpenCode Go compatible gateways can route and cache prompts efficiently.
+    pub session_id: String,
 }
 
 impl ProviderClient {
@@ -168,7 +171,36 @@ impl ProviderClient {
             model: config.model.trim().to_owned(),
             timeout_ms: config.timeout_ms,
             max_tokens: config.max_tokens,
+            session_id: Uuid::new_v4().to_string(),
         })
+    }
+
+    pub fn with_session_id(mut self, session_id: impl Into<String>) -> Self {
+        let session_id = session_id.into();
+        if !session_id.trim().is_empty() {
+            self.session_id = session_id.trim().to_owned();
+        }
+        self
+    }
+
+    fn session_header_value(&self) -> String {
+        let cleaned: String = self
+            .session_id
+            .chars()
+            .filter(|character| {
+                character.is_ascii_alphanumeric() || matches!(character, '-' | '_' | '.' | ':')
+            })
+            .take(128)
+            .collect();
+        if cleaned.is_empty() {
+            Uuid::new_v4().to_string()
+        } else {
+            cleaned
+        }
+    }
+
+    fn user_agent(&self) -> String {
+        format!("modbus-tool/{}", env!("CARGO_PKG_VERSION"))
     }
 
     fn request_body(&self, messages: &[ChatMessage], tools: &[Value]) -> Value {
@@ -235,6 +267,7 @@ impl ProviderClient {
         let mut request = client
             .post(&self.endpoint)
             .header(CONTENT_TYPE, "application/json")
+            .header(reqwest::header::USER_AGENT, self.user_agent())
             .json(&body);
         if !self.api_key.trim().is_empty() {
             request = request.bearer_auth(self.api_key.trim());
@@ -322,6 +355,8 @@ impl ProviderClient {
             .post(&self.endpoint)
             .header(CONTENT_TYPE, "application/json")
             .header("anthropic-version", anthropic::ANTHROPIC_VERSION)
+            .header(reqwest::header::USER_AGENT, self.user_agent())
+            .header("x-opencode-session", self.session_header_value())
             .json(&body);
         if !self.api_key.trim().is_empty() {
             let key = self.api_key.trim();

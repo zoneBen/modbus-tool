@@ -32,7 +32,7 @@ export function normalizeAiConfig(input: Partial<AiConfig> | null | undefined): 
     capabilities: normalizedCapabilities as AiCapabilities,
     maxSteps:
       typeof input?.maxSteps === "number" && Number.isFinite(input.maxSteps)
-        ? Math.min(24, Math.max(1, Math.round(input.maxSteps)))
+        ? Math.min(100, Math.max(1, Math.round(input.maxSteps)))
         : base.maxSteps,
   };
 }
