@@ -3805,6 +3805,8 @@ connected
       fileserver: true,
     },
     maxSteps: 12,
+    skillsFromCwd: true,
+    skillsDir: "",
   };
   let demoAiSequence = 0;
 
@@ -4048,6 +4050,14 @@ connected
     if (index >= 0) demoAiReports.splice(index, 1);
   }
 
+  async function aiDiagnosticsList(): Promise<[]> {
+    return [];
+  }
+
+  async function aiDiagnosticsClear(): Promise<void> {
+    // Demo mode has no persisted backend diagnostics.
+  }
+
   return {
     mode: "demo",
     boot,
@@ -4175,6 +4185,8 @@ connected
     aiReportsList,
     aiReportGet,
     aiReportDelete,
+    aiDiagnosticsList,
+    aiDiagnosticsClear,
     pickSavePath,
     pickFile,
     pickDirectory,

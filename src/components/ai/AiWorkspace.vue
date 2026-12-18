@@ -1,6 +1,8 @@
 <script setup lang="ts">
 import {
   Bot,
+  Bug,
+  Copy,
   FileText,
   Loader2,
   MessageSquare,
@@ -17,8 +19,10 @@ import { useI18n } from "vue-i18n";
 import { toast } from "vue-sonner";
 import ApprovalDialog from "./ApprovalDialog.vue";
 import AiAuditPanel from "./AiAuditPanel.vue";
+import AiDiagnosticsPanel from "./AiDiagnosticsPanel.vue";
 import AiReportsPanel from "./AiReportsPanel.vue";
 import ToolCallCard from "./ToolCallCard.vue";
+import MarkdownView from "@/components/common/MarkdownView.vue";
 import {
   AlertDialog,
   AlertDialogCancel,
@@ -30,6 +34,7 @@ import {
 } from "@/components/ui/alert-dialog";
 import { Button } from "@/components/ui/button";
 import { formatAiError } from "@/lib/ai-context";
+import { copyText } from "@/lib/clipboard";
 import { useAiStore, type LiveToolCall } from "@/stores/ai";
 import { useSessionsStore } from "@/stores/sessions";
 import type { AiMessageDto, AiConversationSummary } from "@/types/ai";
@@ -43,7 +48,7 @@ const { t } = useI18n();
 const ai = useAiStore();
 const sessions = useSessionsStore();
 
-type WorkspaceTab = "chat" | "reports" | "audit";
+type WorkspaceTab = "chat" | "reports" | "audit" | "diagnostics";
 type CardStatus = "running" | "ok" | "error" | "denied" | "awaiting_approval";
 
 const activeTab = ref<WorkspaceTab>("chat");
@@ -56,6 +61,7 @@ const tabs = computed<Array<{ id: WorkspaceTab; label: string; icon: typeof Mess
     { id: "chat", label: t("ai.tabs.chat"), icon: MessageSquare },
     { id: "reports", label: t("ai.tabs.reports"), icon: FileText },
     { id: "audit", label: t("ai.tabs.audit"), icon: ScrollText },
+    { id: "diagnostics", label: t("ai.tabs.diagnostics"), icon: Bug },
   ],
 );
 
@@ -84,6 +90,7 @@ watch(
 watch(activeTab, (tab) => {
   if (tab === "reports") void ai.refreshReports();
   if (tab === "audit") void ai.refreshAudit();
+  if (tab === "diagnostics") void ai.refreshDiagnostics();
 });
 
 function formatDate(timestampMs: number): string {
@@ -125,6 +132,17 @@ async function send(): Promise<void> {
     inputText.value = text;
     toast.error(t("ai.sendFailed"), { description: formatAiError(error) });
   }
+}
+
+async function openDiagnostics(): Promise<void> {
+  activeTab.value = "diagnostics";
+  await ai.refreshDiagnostics();
+}
+
+async function copyRunError(): Promise<void> {
+  const ok = await copyText(ai.runError ?? "");
+  if (ok) toast.success(t("ai.copied"));
+  else toast.error(t("ai.copyFailed"));
 }
 
 function stop(): void {
@@ -324,9 +342,9 @@ onMounted(() => {
                     </div>
                     <div
                       v-else-if="message.role === 'assistant'"
-                      class="max-w-[90%] whitespace-pre-wrap break-words rounded-2xl rounded-bl-md border border-hairline bg-overlay-2 px-3.5 py-2 text-[12.5px] leading-relaxed text-foreground"
+                      class="min-w-0 max-w-[92%] rounded-2xl rounded-bl-md border border-hairline bg-overlay-2 px-4 py-2.5 text-foreground"
                     >
-                      {{ message.content }}
+                      <MarkdownView :source="message.content" />
                     </div>
                     <ToolCallCard
                       v-else-if="message.role === 'tool'"
@@ -355,9 +373,9 @@ onMounted(() => {
                   />
                   <div v-if="ai.streamingText" class="flex">
                     <div
-                      class="max-w-[90%] whitespace-pre-wrap break-words rounded-2xl rounded-bl-md border border-hairline bg-overlay-2 px-3.5 py-2 text-[12.5px] leading-relaxed text-foreground"
+                      class="min-w-0 max-w-[92%] rounded-2xl rounded-bl-md border border-hairline bg-overlay-2 px-4 py-2.5 text-foreground"
                     >
-                      {{ ai.streamingText }}<span class="animate-pulse text-signal">▍</span>
+                      <MarkdownView :source="ai.streamingText" />
                     </div>
                   </div>
                   <div
@@ -379,8 +397,32 @@ onMounted(() => {
                   v-if="ai.runStatus === 'error'"
                   class="rounded-xl border border-error/30 bg-error/10 px-3.5 py-2.5 text-[11.5px] leading-relaxed text-error"
                 >
-                  <span class="font-medium">{{ t("ai.runError") }}：</span>
-                  {{ ai.runError || t("ai.sendFailed") }}
+                  <div class="flex flex-wrap items-start justify-between gap-2">
+                    <div class="min-w-0 flex-1 whitespace-pre-wrap break-words">
+                      <span class="font-medium">{{ t("ai.runError") }}：</span>
+                      {{ ai.runError || t("ai.sendFailed") }}
+                    </div>
+                    <div class="flex shrink-0 items-center gap-1.5">
+                      <Button
+                        variant="outline"
+                        size="sm"
+                        class="h-7 gap-1 border-error/30 bg-transparent px-2 text-[10.5px] text-error hover:bg-error/10"
+                        @click="copyRunError"
+                      >
+                        <Copy class="size-3" />
+                        {{ t("ai.copyError") }}
+                      </Button>
+                      <Button
+                        variant="outline"
+                        size="sm"
+                        class="h-7 gap-1 border-error/30 bg-transparent px-2 text-[10.5px] text-error hover:bg-error/10"
+                        @click="openDiagnostics"
+                      >
+                        <Bug class="size-3" />
+                        {{ t("ai.openDiagnostics") }}
+                      </Button>
+                    </div>
+                  </div>
                 </div>
               </div>
             </div>
@@ -426,7 +468,8 @@ onMounted(() => {
       v-else-if="activeTab === 'reports'"
       @open-history="(historyId) => emit('open-automation-history', historyId)"
     />
-    <AiAuditPanel v-else />
+    <AiAuditPanel v-else-if="activeTab === 'audit'" />
+    <AiDiagnosticsPanel v-else />
 
     <ApprovalDialog :request="ai.pendingApproval" @respond="onApproval" />
 

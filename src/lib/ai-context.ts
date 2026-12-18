@@ -34,6 +34,9 @@ export function normalizeAiConfig(input: Partial<AiConfig> | null | undefined): 
       typeof input?.maxSteps === "number" && Number.isFinite(input.maxSteps)
         ? Math.min(100, Math.max(1, Math.round(input.maxSteps)))
         : base.maxSteps,
+    skillsFromCwd:
+      typeof input?.skillsFromCwd === "boolean" ? input.skillsFromCwd : base.skillsFromCwd,
+    skillsDir: typeof input?.skillsDir === "string" ? input.skillsDir : base.skillsDir,
   };
 }
 

@@ -7,6 +7,7 @@ pub mod model;
 pub mod provider;
 pub mod redact;
 pub mod runtime;
+pub mod skills;
 pub mod store;
 pub mod tools;
 
@@ -24,8 +25,8 @@ use crate::tools::secrets;
 
 use model::{
     AiAuditInsert, AiAuditRecord, AiChatRequest, AiChatStart, AiConfig, AiConfigView,
-    AiConversationDetail, AiConversationSummary, AiProviderConfig, AiReportDetail, AiReportSummary,
-    AiUiContext, AutonomyMode, SECRET_API_KEY,
+    AiConversationDetail, AiConversationSummary, AiDiagnosticRecord, AiProviderConfig,
+    AiReportDetail, AiReportSummary, AiUiContext, AutonomyMode, SECRET_API_KEY,
 };
 use runtime::{AiCancel, AiRuntime, ToolCallCtx};
 use store::AiStore;
@@ -426,6 +427,19 @@ pub fn ai_audit_list(manager: State<'_, Arc<AiManager>>, limit: Option<u32>) -> 
 }
 
 #[tauri::command]
+pub fn ai_diagnostics_list(
+    manager: State<'_, Arc<AiManager>>,
+    limit: Option<u32>,
+) -> Vec<AiDiagnosticRecord> {
+    manager.runtime.store.list_diagnostics(limit.unwrap_or(100))
+}
+
+#[tauri::command]
+pub fn ai_diagnostics_clear(manager: State<'_, Arc<AiManager>>) -> ToolResult<()> {
+    manager.runtime.store.clear_diagnostics().map_err(ai_error)
+}
+
+#[tauri::command]
 pub fn ai_reports_list(
     manager: State<'_, Arc<AiManager>>,
     query: Option<String>,
@@ -496,5 +510,7 @@ mod tests {
         assert!(config.capabilities.ssh);
         assert!(config.capabilities.database);
         assert!(config.capabilities.mqtt);
+        assert!(config.skills_from_cwd);
+        assert!(config.skills_dir.is_empty());
     }
 }

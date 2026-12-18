@@ -37,6 +37,12 @@ pub struct ChatMessage {
     pub tool_call_id: Option<String>,
     #[serde(default)]
     pub name: Option<String>,
+    /// Upstream finish/stop reason (diagnostics only, never sent back to API).
+    #[serde(default, skip_serializing)]
+    pub finish_reason: Option<String>,
+    /// Character count of optional reasoning/thinking deltas (diagnostics only).
+    #[serde(default, skip_serializing)]
+    pub reasoning_chars: usize,
 }
 
 impl ChatMessage {
@@ -203,6 +209,13 @@ impl ProviderClient {
         format!("modbus-tool/{}", env!("CARGO_PKG_VERSION"))
     }
 
+    pub fn protocol_label(&self) -> &'static str {
+        match self.protocol {
+            ProviderProtocol::OpenAi => "openai",
+            ProviderProtocol::Anthropic => "anthropic",
+        }
+    }
+
     fn request_body(&self, messages: &[ChatMessage], tools: &[Value]) -> Value {
         let api_messages: Vec<Value> = messages.iter().map(to_api_message).collect();
         let mut body = json!({
@@ -243,13 +256,21 @@ impl ProviderClient {
                 }
             }
         };
-        match tokio::time::timeout(timeout, request_future).await {
-            Ok(result) => result,
-            Err(_) => Err(format!(
-                "LLM 请求超时（{} ms），可在设置中调大超时时间",
-                self.timeout_ms
-            )),
+        let completed = match tokio::time::timeout(timeout, request_future).await {
+            Ok(result) => result?,
+            Err(_) => {
+                return Err(format!(
+                    "LLM 请求超时（{} ms），可在设置中调大超时时间（协议 {}，模型 {}）",
+                    self.timeout_ms,
+                    self.protocol_label(),
+                    self.model
+                ));
+            }
+        };
+        if completed.content.trim().is_empty() && completed.tool_calls.is_empty() {
+            return Err(empty_response_error(self.protocol, &completed));
         }
+        Ok(completed)
     }
 
     async fn send_openai(
@@ -471,6 +492,8 @@ struct ToolCallAccum {
 pub struct StreamAccumulator {
     content: String,
     tool_calls: BTreeMap<usize, ToolCallAccum>,
+    finish_reason: Option<String>,
+    reasoning_chars: usize,
 }
 
 fn content_to_string(value: &Value) -> String {
@@ -494,10 +517,21 @@ impl StreamAccumulator {
         else {
             return;
         };
+        if let Some(reason) = choice.get("finish_reason").and_then(Value::as_str)
+            && !reason.is_empty()
+        {
+            self.finish_reason = Some(reason.to_owned());
+        }
         let payload = choice.get("delta").or_else(|| choice.get("message"));
         let Some(payload) = payload else {
             return;
         };
+        for key in ["reasoning_content", "reasoning", "thinking"] {
+            if let Some(value) = payload.get(key) {
+                let text = content_to_string(value);
+                self.reasoning_chars += text.chars().count();
+            }
+        }
         if let Some(content) = payload.get("content")
             && !content.is_null()
         {
@@ -559,6 +593,8 @@ impl StreamAccumulator {
             tool_calls,
             tool_call_id: None,
             name: None,
+            finish_reason: self.finish_reason,
+            reasoning_chars: self.reasoning_chars,
         }
     }
 }
@@ -576,12 +612,24 @@ fn parse_completion_text(text: &str) -> Result<ChatMessage, String> {
             safe_text(&error.to_string(), 600)
         ));
     }
-    let message = value
+    let choice = value
         .get("choices")
         .and_then(Value::as_array)
         .and_then(|choices| choices.first())
-        .and_then(|choice| choice.get("message"))
         .ok_or_else(|| "LLM 响应缺少 choices[0].message".to_owned())?;
+    let finish_reason = choice
+        .get("finish_reason")
+        .and_then(Value::as_str)
+        .filter(|reason| !reason.is_empty())
+        .map(str::to_owned);
+    let message = choice
+        .get("message")
+        .ok_or_else(|| "LLM 响应缺少 choices[0].message".to_owned())?;
+    let reasoning_chars: usize = ["reasoning_content", "reasoning", "thinking"]
+        .iter()
+        .filter_map(|key| message.get(*key))
+        .map(|value| content_to_string(value).chars().count())
+        .sum();
     let content = message
         .get("content")
         .map(|value| {
@@ -627,12 +675,71 @@ fn parse_completion_text(text: &str) -> Result<ChatMessage, String> {
         tool_calls,
         tool_call_id: None,
         name: None,
+        finish_reason,
+        reasoning_chars,
     })
+}
+
+/// Build an actionable error message when a provider returns neither text nor
+/// tool calls. Captures finish/stop reason and reasoning length so the UI and
+/// diagnostics panel can explain the real cause instead of a generic failure.
+pub fn empty_response_error(protocol: ProviderProtocol, message: &ChatMessage) -> String {
+    let finish = message.finish_reason.as_deref().unwrap_or("unknown");
+    let reasoning = message.reasoning_chars;
+    let content_chars = message.content.chars().count();
+    let hint = match finish {
+        "max_tokens" | "length" => {
+            "输出达到最大 Token 上限，可能被思考/推理内容耗尽或回复过长；请在 设置 → AI 助手 增大「最大输出 Token」或更换模型"
+        }
+        "content_filter" => "响应被上游内容安全策略过滤",
+        "refusal" => "模型拒绝回答（refusal）",
+        "stop" | "end_turn" => {
+            if reasoning > 0 {
+                "模型只返回了思考/推理内容，没有正文或工具调用（上游可能返回了 reasoning/thinking 字段而正文为空）；请尝试增大最大输出 Token、更换模型或关闭思考模式"
+            } else {
+                "模型正常结束但正文和工具调用均为空，可能是上游网关/代理异常或上下文过长"
+            }
+        }
+        "tool_use" | "tool_calls" => {
+            "模型声明了工具调用但未返回有效 tool_calls（上游代理格式异常）"
+        }
+        _ => "模型返回空响应（无正文且无工具调用），可能是上游网关/代理异常、上下文过长或内容过滤",
+    };
+    let protocol_label = match protocol {
+        ProviderProtocol::OpenAi => "openai",
+        ProviderProtocol::Anthropic => "anthropic",
+    };
+    format!(
+        "模型未返回任何内容：{hint}。详情：protocol={protocol_label} finish_reason={finish} content_chars={content_chars} reasoning_chars={reasoning}。已记录到「AI 助手 → 排查日志」。"
+    )
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn empty_response_error_explains_finish_reason_and_reasoning() {
+        let message = ChatMessage {
+            role: "assistant".to_owned(),
+            content: String::new(),
+            finish_reason: Some("max_tokens".to_owned()),
+            reasoning_chars: 1234,
+            ..Default::default()
+        };
+        let error = empty_response_error(ProviderProtocol::Anthropic, &message);
+        assert!(error.contains("最大 Token 上限"));
+        assert!(error.contains("finish_reason=max_tokens"));
+        assert!(error.contains("reasoning_chars=1234"));
+        assert!(error.contains("protocol=anthropic"));
+        let only_reasoning = ChatMessage {
+            finish_reason: Some("end_turn".to_owned()),
+            reasoning_chars: 42,
+            ..Default::default()
+        };
+        let error = empty_response_error(ProviderProtocol::OpenAi, &only_reasoning);
+        assert!(error.contains("只返回了思考/推理内容"));
+    }
 
     #[test]
     fn normalizes_provider_endpoints() {

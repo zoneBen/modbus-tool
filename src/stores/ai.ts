@@ -9,6 +9,7 @@ import type {
   AiConfigView,
   AiConversationSummary,
   AiDeltaEvent,
+  AiDiagnosticRecord,
   AiDoneEvent,
   AiMessageDto,
   AiProviderConfig,
@@ -72,6 +73,9 @@ export const useAiStore = defineStore("ai", () => {
 
   const audit = ref<AiAuditRecord[]>([]);
   const auditError = ref<string | null>(null);
+
+  const diagnostics = ref<AiDiagnosticRecord[]>([]);
+  const diagnosticsError = ref<string | null>(null);
 
   let initialized = false;
 
@@ -286,6 +290,7 @@ export const useAiStore = defineStore("ai", () => {
     void refreshConversations();
     void refreshAudit();
     void refreshReports();
+    void refreshDiagnostics();
   }
 
   async function refreshReports(query?: string): Promise<void> {
@@ -322,6 +327,20 @@ export const useAiStore = defineStore("ai", () => {
     }
   }
 
+  async function refreshDiagnostics(): Promise<void> {
+    try {
+      diagnostics.value = await ipc.aiDiagnosticsList(100);
+      diagnosticsError.value = null;
+    } catch (error: unknown) {
+      diagnosticsError.value = formatAiError(error);
+    }
+  }
+
+  async function clearDiagnostics(): Promise<void> {
+    await ipc.aiDiagnosticsClear();
+    diagnostics.value = [];
+  }
+
   async function init(): Promise<void> {
     if (initialized) return;
     initialized = true;
@@ -331,7 +350,13 @@ export const useAiStore = defineStore("ai", () => {
     await ipc.on("ai:done", (event) => {
       void finishRun(event);
     });
-    await Promise.all([refreshConfig(), refreshConversations(), refreshAudit(), refreshReports()]);
+    await Promise.all([
+      refreshConfig(),
+      refreshConversations(),
+      refreshAudit(),
+      refreshReports(),
+      refreshDiagnostics(),
+    ]);
   }
 
   return {
@@ -355,6 +380,8 @@ export const useAiStore = defineStore("ai", () => {
     reportsError,
     audit,
     auditError,
+    diagnostics,
+    diagnosticsError,
     init,
     refreshConfig,
     saveConfig,
@@ -372,6 +399,8 @@ export const useAiStore = defineStore("ai", () => {
     openReport,
     deleteReport,
     refreshAudit,
+    refreshDiagnostics,
+    clearDiagnostics,
     buildContext,
   };
 });

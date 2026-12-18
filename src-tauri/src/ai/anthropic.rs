@@ -169,6 +169,8 @@ pub struct StreamAccumulator {
     content: String,
     blocks: BTreeMap<usize, ToolBlock>,
     done: bool,
+    finish_reason: Option<String>,
+    reasoning_chars: usize,
 }
 
 impl StreamAccumulator {
@@ -188,6 +190,11 @@ impl StreamAccumulator {
                             {
                                 self.content.push_str(text);
                                 on_delta(text);
+                            }
+                        }
+                        Some("thinking") => {
+                            if let Some(text) = block.get("thinking").and_then(Value::as_str) {
+                                self.reasoning_chars += text.chars().count();
                             }
                         }
                         Some("tool_use") => {
@@ -240,8 +247,23 @@ impl StreamAccumulator {
                                 block.input_json.push_str(partial);
                             }
                         }
+                        Some("thinking_delta") => {
+                            if let Some(text) = delta.get("thinking").and_then(Value::as_str) {
+                                self.reasoning_chars += text.chars().count();
+                            }
+                        }
                         _ => {}
                     }
+                }
+            }
+            "message_delta" => {
+                if let Some(reason) = value
+                    .get("delta")
+                    .and_then(|delta| delta.get("stop_reason"))
+                    .and_then(Value::as_str)
+                    .filter(|reason| !reason.is_empty())
+                {
+                    self.finish_reason = Some(reason.to_owned());
                 }
             }
             "message_stop" => {
@@ -284,6 +306,8 @@ impl StreamAccumulator {
             tool_calls,
             tool_call_id: None,
             name: None,
+            finish_reason: self.finish_reason,
+            reasoning_chars: self.reasoning_chars,
         }
     }
 }
@@ -334,6 +358,7 @@ pub fn parse_non_stream(text: &str, on_delta: &mut dyn FnMut(&str)) -> Result<Ch
         .ok_or_else(|| "Anthropic 响应缺少 content 数组".to_owned())?;
     let mut content = String::new();
     let mut tool_calls = Vec::new();
+    let mut reasoning_chars = 0usize;
     for block in blocks {
         match block.get("type").and_then(Value::as_str) {
             Some("text") => {
@@ -342,6 +367,11 @@ pub fn parse_non_stream(text: &str, on_delta: &mut dyn FnMut(&str)) -> Result<Ch
                     if !part.is_empty() {
                         on_delta(part);
                     }
+                }
+            }
+            Some("thinking") => {
+                if let Some(part) = block.get("thinking").and_then(Value::as_str) {
+                    reasoning_chars += part.chars().count();
                 }
             }
             Some("tool_use") => {
@@ -372,12 +402,19 @@ pub fn parse_non_stream(text: &str, on_delta: &mut dyn FnMut(&str)) -> Result<Ch
             _ => {}
         }
     }
+    let finish_reason = value
+        .get("stop_reason")
+        .and_then(Value::as_str)
+        .filter(|reason| !reason.is_empty())
+        .map(str::to_owned);
     Ok(ChatMessage {
         role: "assistant".to_owned(),
         content,
         tool_calls,
         tool_call_id: None,
         name: None,
+        finish_reason,
+        reasoning_chars,
     })
 }
 
@@ -428,6 +465,8 @@ mod tests {
                 ],
                 tool_call_id: None,
                 name: None,
+                finish_reason: None,
+                reasoning_chars: 0,
             },
             ChatMessage::tool("toolu_1", "ssh_execute", r#"{"stdout":"ok"}"#),
             ChatMessage::tool("toolu_2", "ssh_targets", "{}"),
@@ -492,6 +531,34 @@ mod tests {
         assert_eq!(message.tool_calls[0].id, "toolu_1");
         assert_eq!(message.tool_calls[0].name, "ssh_execute");
         assert_eq!(message.tool_calls[0].arguments, r#"{"target":"展厅主机"}"#);
+    }
+
+    #[test]
+    fn tracks_thinking_and_stop_reason_for_empty_response_diagnostics() {
+        let mut accumulator = StreamAccumulator::default();
+        let mut deltas = String::new();
+        let mut on_delta = |text: &str| deltas.push_str(text);
+        let events = [
+            json!({"type":"content_block_start","index":0,"content_block":{"type":"thinking","thinking":""}}),
+            json!({"type":"content_block_delta","index":0,"delta":{"type":"thinking_delta","thinking":"先分析问题"}}),
+            json!({"type":"content_block_stop","index":0}),
+            json!({"type":"message_delta","delta":{"stop_reason":"max_tokens"}}),
+            json!({"type":"message_stop"}),
+        ];
+        for event in &events {
+            let _ = accumulator.apply(event, &mut on_delta).expect("apply");
+        }
+        let message = accumulator.finish();
+        assert!(message.content.is_empty());
+        assert!(message.tool_calls.is_empty());
+        assert_eq!(message.finish_reason.as_deref(), Some("max_tokens"));
+        assert_eq!(message.reasoning_chars, 5);
+        let error = super::super::provider::empty_response_error(
+            super::super::provider::ProviderProtocol::Anthropic,
+            &message,
+        );
+        assert!(error.contains("finish_reason=max_tokens"));
+        assert!(error.contains("reasoning_chars=5"));
     }
 
     #[test]

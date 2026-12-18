@@ -373,6 +373,8 @@ pub fn run() {
             ai::ai_reports_list,
             ai::ai_report_get,
             ai::ai_report_delete,
+            ai::ai_diagnostics_list,
+            ai::ai_diagnostics_clear,
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");

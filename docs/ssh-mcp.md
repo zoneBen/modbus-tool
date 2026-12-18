@@ -36,9 +36,9 @@
 - SSH / SFTP：`ssh_targets`、`ssh_list`、`ssh_execute`、`ssh_connect/disconnect`、`ssh_send/read`、`ssh_sftp_list`、`ssh_upload/download`、`ssh_mkdir/remove/rename`
 - 数据库：`db_targets`、`db_list/connect/disconnect`、`db_databases/tables/table_data/table_meta/query`、`db_update_row`、`db_compare_*`、`db_import_sql`
 - MQTT：`mqtt_brokers`、`mqtt_publish/subscribe/unsubscribe/stop`
-- 自动化：`automation_projects_list`、`automation_tasks_list`、`automation_task_source/validate/save`（生成/更新本地任务包，保存后显示在任务库并可导出 zip）、`automation_history_*`、`automation_host_audit`、`automation_run/stop/runs_list`
+- 自动化：`automation_projects_list`、`automation_tasks_list`、`automation_task_skill`（内置任务构建指南，按章节读取）、`automation_task_source/validate/save`（生成/更新本地任务包，保存后显示在任务库并可导出 zip）、`automation_history_*`、`automation_host_audit`、`automation_run/stop/runs_list`
 - 文件服务：`fileserver_status/start/stop`
-- 知识库：`current_alerts`、`recent_frames`、`reports_search`、`reports_save`
+- 知识库：`current_alerts`、`recent_frames`、`reports_search`、`reports_save`、`skills_list`、`skill_read`（内置 + 外部 Skills）
 
 应用内 AI 助手优先通过 `ssh_targets` / `automation_projects_list` / `db_targets` 识别已配置目标名称，凭据由本地加密凭据库按目标加载，模型上下文中不包含密码。外部 MCP 模式仍兼容直接传入 `host` / `username` 等参数。
 

@@ -105,6 +105,7 @@ import type {
   AiConfigView,
   AiConversationDetail,
   AiConversationSummary,
+  AiDiagnosticRecord,
   AiProviderConfig,
   AiReportDetail,
   AiReportSummary,
@@ -391,6 +392,9 @@ function createTauriBridge(): IpcApi {
       invoke<AiReportSummary[]>("ai_reports_list", { query: query ?? null }),
     aiReportGet: (id: string) => invoke<AiReportDetail>("ai_report_get", { id }),
     aiReportDelete: (id: string) => invoke<void>("ai_report_delete", { id }),
+    aiDiagnosticsList: (limit?: number) =>
+      invoke<AiDiagnosticRecord[]>("ai_diagnostics_list", { limit: limit ?? null }),
+    aiDiagnosticsClear: () => invoke<void>("ai_diagnostics_clear"),
     on: async <K extends AppEventName>(
       event: K,
       handler: (payload: AppEventMap[K]) => void,

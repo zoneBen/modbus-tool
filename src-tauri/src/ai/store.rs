@@ -9,8 +9,8 @@ use serde_json::Value;
 use uuid::Uuid;
 
 use super::model::{
-    AiAuditInsert, AiAuditRecord, AiConversationDetail, AiConversationSummary, AiMessageDto,
-    AiReportDetail, AiReportInput, AiReportSummary, AiToolCallRecord,
+    AiAuditInsert, AiAuditRecord, AiConversationDetail, AiConversationSummary, AiDiagnosticRecord,
+    AiMessageDto, AiReportDetail, AiReportInput, AiReportSummary, AiToolCallRecord,
 };
 
 const DB_FILE: &str = "ai.db";
@@ -88,6 +88,17 @@ impl AiStore {
                 );
                 CREATE INDEX IF NOT EXISTS idx_ai_reports_created
                     ON ai_reports(created_at_ms DESC);
+                CREATE TABLE IF NOT EXISTS ai_diagnostics (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    run_id TEXT NOT NULL DEFAULT '',
+                    conversation_id TEXT NOT NULL DEFAULT '',
+                    kind TEXT NOT NULL DEFAULT '',
+                    message TEXT NOT NULL DEFAULT '',
+                    detail_json TEXT NOT NULL DEFAULT '{}',
+                    created_at_ms INTEGER NOT NULL DEFAULT 0
+                );
+                CREATE INDEX IF NOT EXISTS idx_ai_diagnostics_created
+                    ON ai_diagnostics(id DESC);
                 "#,
             )
             .map_err(|error| format!("初始化 AI 数据库失败: {error}"))?;
@@ -357,6 +368,74 @@ impl AiStore {
     }
 
     // ------------------------------------------------------------------
+    // Diagnostics (run errors/troubleshooting logs)
+
+    pub fn insert_diagnostic(
+        &self,
+        run_id: &str,
+        conversation_id: &str,
+        kind: &str,
+        message: &str,
+        detail: &Value,
+    ) -> Result<i64, String> {
+        let detail_json = serde_json::to_string(detail)
+            .map_err(|error| format!("序列化诊断详情失败: {error}"))?;
+        let connection = self.lock();
+        connection
+            .execute(
+                "INSERT INTO ai_diagnostics \
+                 (run_id, conversation_id, kind, message, detail_json, created_at_ms) \
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+                params![
+                    run_id,
+                    conversation_id,
+                    kind,
+                    message,
+                    detail_json,
+                    now_ms()
+                ],
+            )
+            .map_err(|error| format!("写入 AI 诊断日志失败: {error}"))?;
+        Ok(connection.last_insert_rowid())
+    }
+
+    pub fn list_diagnostics(&self, limit: u32) -> Vec<AiDiagnosticRecord> {
+        let limit = limit.clamp(1, 500);
+        let connection = self.lock();
+        let Ok(mut statement) = connection.prepare(
+            "SELECT id, run_id, conversation_id, kind, message, detail_json, created_at_ms \
+             FROM ai_diagnostics ORDER BY id DESC LIMIT ?1",
+        ) else {
+            return Vec::new();
+        };
+        let rows = statement
+            .query_map(params![limit], |row| {
+                let detail_json: String = row.get(5)?;
+                let detail = serde_json::from_str::<Value>(&detail_json)
+                    .unwrap_or(Value::String(detail_json));
+                Ok(AiDiagnosticRecord {
+                    id: row.get(0)?,
+                    run_id: row.get(1)?,
+                    conversation_id: row.get(2)?,
+                    kind: row.get(3)?,
+                    message: row.get(4)?,
+                    detail,
+                    created_at_ms: row.get(6)?,
+                })
+            })
+            .ok();
+        rows.map(|iter| iter.flatten().collect())
+            .unwrap_or_default()
+    }
+
+    pub fn clear_diagnostics(&self) -> Result<(), String> {
+        self.lock()
+            .execute("DELETE FROM ai_diagnostics", [])
+            .map_err(|error| format!("清空 AI 诊断日志失败: {error}"))?;
+        Ok(())
+    }
+
+    // ------------------------------------------------------------------
     // Reports
 
     pub fn save_report(
@@ -568,6 +647,28 @@ mod tests {
         assert_eq!(fetched.root_cause, "ntpd 未运行");
         assert_eq!(fetched.related_history_ids, vec!["run-1"]);
         assert!(store.list_reports(Some("不存在")).is_empty());
+    }
+
+    #[test]
+    fn records_lists_and_clears_diagnostics() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let store = AiStore::open(dir.path()).expect("store");
+        store
+            .insert_diagnostic(
+                "run-1",
+                "conv-1",
+                "empty_response",
+                "模型未返回任何内容",
+                &serde_json::json!({"protocol":"anthropic","model":"m"}),
+            )
+            .expect("diagnostic");
+        let records = store.list_diagnostics(10);
+        assert_eq!(records.len(), 1);
+        assert_eq!(records[0].kind, "empty_response");
+        assert_eq!(records[0].message, "模型未返回任何内容");
+        assert_eq!(records[0].detail["protocol"], "anthropic");
+        store.clear_diagnostics().expect("clear");
+        assert!(store.list_diagnostics(10).is_empty());
     }
 
     #[test]

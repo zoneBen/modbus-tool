@@ -194,6 +194,12 @@ pub struct AiConfig {
     pub capabilities: AiCapabilities,
     #[serde(default = "default_max_steps")]
     pub max_steps: u32,
+    /// Load external markdown skills from `<cwd>/skills` and `<cwd>/.skills`.
+    #[serde(default = "default_true")]
+    pub skills_from_cwd: bool,
+    /// Optional external skill directory (absolute, or relative to cwd).
+    #[serde(default)]
+    pub skills_dir: String,
 }
 
 impl Default for AiConfig {
@@ -205,6 +211,8 @@ impl Default for AiConfig {
             provider: AiProviderConfig::default(),
             capabilities: AiCapabilities::default(),
             max_steps: default_max_steps(),
+            skills_from_cwd: true,
+            skills_dir: String::new(),
         }
     }
 }
@@ -462,6 +470,18 @@ pub struct AiAuditRecord {
     pub approved: Option<bool>,
     pub caller: String,
     pub elapsed_ms: u64,
+    pub created_at_ms: i64,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AiDiagnosticRecord {
+    pub id: i64,
+    pub run_id: String,
+    pub conversation_id: String,
+    pub kind: String,
+    pub message: String,
+    pub detail: Value,
     pub created_at_ms: i64,
 }
 

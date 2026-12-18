@@ -15,6 +15,7 @@ import {
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { formatAiError } from "@/lib/ai-context";
+import MarkdownView from "@/components/common/MarkdownView.vue";
 import { formatTime } from "@/lib/format";
 import { ipc } from "@/lib/ipc";
 import { useAiStore } from "@/stores/ai";
@@ -215,9 +216,7 @@ onBeforeUnmount(() => {
             <p class="text-[10.5px] font-medium uppercase tracking-wide text-muted-foreground">
               {{ t("ai.reports.content") }}
             </p>
-            <pre
-              class="mt-1.5 whitespace-pre-wrap break-words font-sans text-[12.5px] leading-relaxed text-foreground"
-              >{{ ai.selectedReport.content || "—" }}</pre>
+            <MarkdownView class="mt-2" :source="ai.selectedReport.content || '—'" />
           </div>
         </div>
 

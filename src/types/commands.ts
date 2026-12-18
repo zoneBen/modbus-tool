@@ -7,6 +7,7 @@ import type {
   AiConversationDetail,
   AiConversationSummary,
   AiDeltaEvent,
+  AiDiagnosticRecord,
   AiDoneEvent,
   AiProviderConfig,
   AiReportDetail,
@@ -374,6 +375,8 @@ export interface IpcApi {
   aiReportsList(query?: string): Promise<AiReportSummary[]>;
   aiReportGet(id: string): Promise<AiReportDetail>;
   aiReportDelete(id: string): Promise<void>;
+  aiDiagnosticsList(limit?: number): Promise<AiDiagnosticRecord[]>;
+  aiDiagnosticsClear(): Promise<void>;
   on<K extends AppEventName>(
     event: K,
     handler: (payload: AppEventMap[K]) => void,

@@ -28,6 +28,8 @@ export interface AiConfig {
   provider: AiProviderConfig;
   capabilities: AiCapabilities;
   maxSteps: number;
+  skillsFromCwd: boolean;
+  skillsDir: string;
 }
 
 export interface AiConfigView {
@@ -164,6 +166,16 @@ export interface AiAuditRecord {
   createdAtMs: number;
 }
 
+export interface AiDiagnosticRecord {
+  id: number;
+  runId: string;
+  conversationId: string;
+  kind: "empty_response" | "provider_error" | "timeout" | "max_steps" | "agent_error" | string;
+  message: string;
+  detail: unknown;
+  createdAtMs: number;
+}
+
 export interface AiReportSummary {
   id: string;
   conversationId: string;
@@ -240,6 +252,8 @@ export const DEFAULT_AI_CONFIG: AiConfig = {
     fileserver: true,
   },
   maxSteps: 12,
+  skillsFromCwd: true,
+  skillsDir: "",
 };
 
 export const AI_PROVIDER_PRESETS: ReadonlyArray<{

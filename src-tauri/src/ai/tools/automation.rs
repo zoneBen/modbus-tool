@@ -11,6 +11,8 @@ use crate::automation::model::{
 };
 use crate::event::{AppEvent, emit};
 
+use super::super::skills;
+
 use super::super::model::{AiUiContext, ToolFeature, ToolRisk};
 use super::super::runtime::{AiRuntime, ToolCallCtx, error_message, load_secret};
 use super::{ToolDef, optional_string, parse_args, string_arg, to_value};
@@ -39,6 +41,25 @@ pub fn definitions() -> Vec<ToolDef> {
             },
         },
         ToolDef {
+            name: "automation_task_skill",
+            description: "Read the built-in automation task authoring skill (authoritative schema reference): package structure, task/step YAML fields, all 12 step actions and their exact nested fields, template and expression syntax, built-in host variables/functions, complete examples and common pitfalls. Call this BEFORE writing YAML for automation_task_validate / automation_task_save to avoid repeated validation errors. Omit section (or use 'all') for the complete guide, or request a single section to save tokens.",
+            feature: ToolFeature::Automation,
+            risk: ToolRisk::Read,
+            schema: || {
+                json!({
+                    "type": "object",
+                    "properties": {
+                        "section": {
+                            "type": "string",
+                            "enum": ["all", "overview", "package", "schema", "actions", "expressions", "examples", "pitfalls"],
+                            "default": "all",
+                            "description": "Optional guide section to return"
+                        }
+                    }
+                })
+            },
+        },
+        ToolDef {
             name: "automation_task_source",
             description: "Read a local task package source (info, commands and YAML files).",
             feature: ToolFeature::Automation,
@@ -56,7 +77,7 @@ pub fn definitions() -> Vec<ToolDef> {
         },
         ToolDef {
             name: "automation_task_validate",
-            description: "Validate an automation task YAML against the built-in Rust engine rules.",
+            description: "Validate an automation task YAML against the built-in Rust engine rules. If validation fails, call automation_task_skill to check exact field names before retrying.",
             feature: ToolFeature::Automation,
             risk: ToolRisk::Read,
             schema: || {
@@ -69,7 +90,7 @@ pub fn definitions() -> Vec<ToolDef> {
         },
         ToolDef {
             name: "automation_task_save",
-            description: "Create or update an authored automation task package in the local task library (requires confirmation). Provide task metadata and one or more commands; each command references a YAML file (taskFile) and its script content (yaml). After saving the task appears in the app's 任务自动化 → 任务库 list and can be run, edited or exported as zip. YAML format: top-level `tasks:` list; each task has `name`, `steps` (or `run` / `condition` + `then`/`else`), and steps support run, become, if/then/else, upload, download, template, lineinfile, wait_for, kill_process, set_fact, assert, loop, retries, until, changed_when, failed_when, notify. Set `become: true` on a task or step to auto-elevate via sudo using saved credentials. Use `${param_code}` for command params. Example YAML:\ntasks:\n  - name: Install nginx\n    steps:\n      - run: apt-get update\n        become: true\n      - run: apt-get install -y nginx\n        become: true\n      - run: systemctl enable --now nginx\n        become: true",
+            description: "Create or update an authored automation task package in the local task library (requires confirmation). Call automation_task_skill first and follow its exact YAML schema. Provide task metadata and one or more commands; each command references a YAML file (taskFile) and its script content (yaml). After saving the task appears in the app's 任务自动化 → 任务库 list and can be run, edited or exported as zip. YAML format: top-level `tasks:` list; each task has `name`, `steps` (or `run` / `condition` + `then`/`else`), and steps support run, become, if/then/else, upload, download, template, lineinfile, wait_for, kill_process, set_fact, assert, loop, retries, until, changed_when, failed_when, notify. Set `become: true` on a task or step to auto-elevate via sudo using saved credentials. Use `${param_code}` for command params. Example YAML:\ntasks:\n  - name: Install nginx\n    steps:\n      - run: apt-get update\n        become: true\n      - run: apt-get install -y nginx\n        become: true\n      - run: systemctl enable --now nginx\n        become: true",
             feature: ToolFeature::Automation,
             risk: ToolRisk::Write,
             schema: || {
@@ -257,6 +278,9 @@ pub async fn dispatch(
                 Err(error) => Err(error_message(error)),
             }
         }
+        "automation_task_skill" => {
+            skills::automation_task_skill(optional_string(&args, "section").as_deref())
+        }
         "automation_task_validate" => {
             let yaml = match string_arg(&args, "yaml") {
                 Ok(value) => value,
@@ -264,7 +288,10 @@ pub async fn dispatch(
             };
             match runtime.automation.task_validate(&yaml) {
                 Ok(()) => Ok(json!({ "valid": true })),
-                Err(error) => Err(error_message(error)),
+                Err(error) => Err(format!(
+                    "{}（如为字段名或语法错误，请先调用 automation_task_skill 查阅准确字段）",
+                    error_message(error)
+                )),
             }
         }
         "automation_task_save" => automation_task_save_tool(runtime, args).await,
@@ -818,7 +845,10 @@ async fn automation_task_save_tool(runtime: &AiRuntime, args: Value) -> Result<V
                 "hint": "任务已保存到本地任务库，可在「任务自动化 → 任务库」列表查看、运行、编辑或导出 zip。",
             }))
         }
-        Err(error) => Err(error_message(error)),
+        Err(error) => Err(format!(
+            "{}（如为字段名或语法错误，请先调用 automation_task_skill 查阅准确字段）",
+            error_message(error)
+        )),
     }
 }
 
