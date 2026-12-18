@@ -20,6 +20,7 @@ import type {
   AutomationProject,
   AutomationProjectInput,
   AutomationStateEvent,
+  AutomationTasksChangedEvent,
   HistoryPage,
   HistoryRecord,
   HostAuditRecord,
@@ -164,6 +165,7 @@ export type AppEventName =
   | "automation:log"
   | "automation:state"
   | "automation:done"
+  | "automation:tasks_changed"
   | "ai:delta"
   | "ai:tool_call"
   | "ai:tool_result"
@@ -192,6 +194,7 @@ export interface AppEventMap {
   "automation:log": AutomationLogEvent;
   "automation:state": AutomationStateEvent;
   "automation:done": AutomationDoneEvent;
+  "automation:tasks_changed": AutomationTasksChangedEvent;
   "ai:delta": AiDeltaEvent;
   "ai:tool_call": AiToolCallEvent;
   "ai:tool_result": AiToolResultEvent;

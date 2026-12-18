@@ -2,13 +2,18 @@
 
 use std::collections::BTreeMap;
 
+use serde::Deserialize;
 use serde_json::{Value, json};
 
-use crate::automation::model::{AutomationHostInput, ProjectDto, ProjectHostDto, RunTaskInput};
+use crate::automation::model::{
+    AutomationHostInput, AutomationTasksChangedEvent, CommandDto, PackageInfoDto, PackageSourceDto,
+    ParamDto, ProjectDto, ProjectHostDto, RunTaskInput,
+};
+use crate::event::{AppEvent, emit};
 
 use super::super::model::{AiUiContext, ToolFeature, ToolRisk};
 use super::super::runtime::{AiRuntime, ToolCallCtx, error_message, load_secret};
-use super::{ToolDef, optional_string, string_arg, to_value};
+use super::{ToolDef, optional_string, parse_args, string_arg, to_value};
 
 pub fn definitions() -> Vec<ToolDef> {
     vec![
@@ -59,6 +64,66 @@ pub fn definitions() -> Vec<ToolDef> {
                     "type": "object",
                     "properties": { "yaml": { "type": "string" } },
                     "required": ["yaml"]
+                })
+            },
+        },
+        ToolDef {
+            name: "automation_task_save",
+            description: "Create or update an authored automation task package in the local task library (requires confirmation). Provide task metadata and one or more commands; each command references a YAML file (taskFile) and its script content (yaml). After saving the task appears in the app's 任务自动化 → 任务库 list and can be run, edited or exported as zip. YAML format: top-level `tasks:` list; each task has `name`, `steps` (or `run` / `condition` + `then`/`else`), and steps support run, become, if/then/else, upload, download, template, lineinfile, wait_for, kill_process, set_fact, assert, loop, retries, until, changed_when, failed_when, notify. Set `become: true` on a task or step to auto-elevate via sudo using saved credentials. Use `${param_code}` for command params. Example YAML:\ntasks:\n  - name: Install nginx\n    steps:\n      - run: apt-get update\n        become: true\n      - run: apt-get install -y nginx\n        become: true\n      - run: systemctl enable --now nginx\n        become: true",
+            feature: ToolFeature::Automation,
+            risk: ToolRisk::Write,
+            schema: || {
+                json!({
+                    "type": "object",
+                    "properties": {
+                        "taskCode": { "type": "string", "description": "Unique task id using letters, digits, dot, underscore or dash, e.g. install-nginx" },
+                        "name": { "type": "string", "description": "Task display name" },
+                        "version": { "type": "string", "default": "v1.0", "description": "Task version; a new authored version replaces stale authored versions with the same taskCode" },
+                        "description": { "type": "string" },
+                        "author": { "type": "string", "default": "AI" },
+                        "taskType": { "type": "string", "default": "custom" },
+                        "infoText": { "type": "string", "description": "Optional info.txt content (defaults to description)" },
+                        "baseTaskCode": { "type": "string", "description": "When editing an existing local authored task, its taskCode (preserves extra attachments)" },
+                        "baseMd5": { "type": "string", "description": "When editing an existing local authored task, its md5" },
+                        "commands": {
+                            "type": "array",
+                            "minItems": 1,
+                            "items": {
+                                "type": "object",
+                                "properties": {
+                                    "name": { "type": "string", "description": "Command display name in the run dialog" },
+                                    "taskFile": { "type": "string", "description": "YAML filename in package root, e.g. task.yaml" },
+                                    "description": { "type": "string" },
+                                    "yaml": { "type": "string", "description": "Task script YAML content" },
+                                    "params": {
+                                        "type": "array",
+                                        "items": {
+                                            "type": "object",
+                                            "properties": {
+                                                "name": { "type": "string" },
+                                                "code": { "type": "string", "description": "Identifier used in YAML as ${code}" },
+                                                "type": { "type": "string", "enum": ["string", "number", "boolean", "enum", "file"], "default": "string" },
+                                                "enumValues": { "type": "string", "description": "Comma separated options when type=enum" },
+                                                "default": {},
+                                                "required": { "type": "boolean", "default": false },
+                                                "description": { "type": "string" },
+                                                "min": { "type": "integer" },
+                                                "max": { "type": "integer" }
+                                            },
+                                            "required": ["code"]
+                                        }
+                                    }
+                                },
+                                "required": ["name", "taskFile", "yaml"]
+                            }
+                        },
+                        "files": {
+                            "type": "object",
+                            "additionalProperties": { "type": "string" },
+                            "description": "Optional extra package files (relative filename -> text content)"
+                        }
+                    },
+                    "required": ["taskCode", "name", "commands"]
                 })
             },
         },
@@ -202,6 +267,7 @@ pub async fn dispatch(
                 Err(error) => Err(error_message(error)),
             }
         }
+        "automation_task_save" => automation_task_save_tool(runtime, args).await,
         "automation_history_list" => {
             let project_id = optional_string(&args, "projectId");
             let task_code = optional_string(&args, "taskCode");
@@ -534,5 +600,324 @@ async fn automation_run(
             "hosts": host_ips,
         })),
         Err(error) => Err(error_message(error)),
+    }
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct SaveTaskArgs {
+    task_code: String,
+    name: String,
+    #[serde(default)]
+    version: Option<String>,
+    #[serde(default)]
+    description: Option<String>,
+    #[serde(default)]
+    author: Option<String>,
+    #[serde(default)]
+    task_type: Option<String>,
+    #[serde(default)]
+    info_text: Option<String>,
+    #[serde(default)]
+    base_task_code: Option<String>,
+    #[serde(default)]
+    base_md5: Option<String>,
+    #[serde(default)]
+    commands: Vec<SaveTaskCommand>,
+    #[serde(default)]
+    files: BTreeMap<String, String>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct SaveTaskCommand {
+    #[serde(default)]
+    name: String,
+    task_file: String,
+    #[serde(default)]
+    description: String,
+    #[serde(default)]
+    yaml: String,
+    #[serde(default)]
+    params: Vec<SaveTaskParam>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct SaveTaskParam {
+    #[serde(default)]
+    name: String,
+    code: String,
+    #[serde(rename = "type", default)]
+    kind: String,
+    #[serde(default, alias = "enum")]
+    enum_values: Option<String>,
+    #[serde(default)]
+    default: Option<Value>,
+    #[serde(default)]
+    required: bool,
+    #[serde(default)]
+    description: String,
+    #[serde(default)]
+    min: Option<i64>,
+    #[serde(default)]
+    max: Option<i64>,
+}
+
+fn build_package_source(args: Value) -> Result<PackageSourceDto, String> {
+    let input: SaveTaskArgs = parse_args(args)?;
+    let task_code = input.task_code.trim().to_owned();
+    if task_code.is_empty() {
+        return Err("缺少参数 taskCode".to_owned());
+    }
+    let name = input.name.trim().to_owned();
+    if name.is_empty() {
+        return Err("缺少参数 name（任务名称）".to_owned());
+    }
+    if input.commands.is_empty() {
+        return Err("至少需要一个命令（commands）".to_owned());
+    }
+    let version = input
+        .version
+        .as_deref()
+        .map(str::trim)
+        .filter(|value| !value.is_empty())
+        .unwrap_or("v1.0")
+        .to_owned();
+    let author = input
+        .author
+        .as_deref()
+        .map(str::trim)
+        .filter(|value| !value.is_empty())
+        .unwrap_or("AI")
+        .to_owned();
+    let task_type = input
+        .task_type
+        .as_deref()
+        .map(str::trim)
+        .filter(|value| !value.is_empty())
+        .unwrap_or("custom")
+        .to_owned();
+    let description = input.description.unwrap_or_default();
+    let info_text = input
+        .info_text
+        .filter(|value| !value.trim().is_empty())
+        .unwrap_or_else(|| description.clone());
+
+    let mut files: BTreeMap<String, String> = BTreeMap::new();
+    for (file_name, content) in input.files {
+        let file_name = file_name.trim().to_owned();
+        if file_name.is_empty() {
+            return Err("files 中存在空文件名".to_owned());
+        }
+        files.insert(file_name, content);
+    }
+
+    let mut commands: Vec<CommandDto> = Vec::with_capacity(input.commands.len());
+    for command in input.commands {
+        let task_file = command.task_file.trim().to_owned();
+        if task_file.is_empty() {
+            return Err("命令 taskFile 不能为空".to_owned());
+        }
+        if command.yaml.trim().is_empty() {
+            return Err(format!("命令 {task_file} 缺少 yaml 脚本内容"));
+        }
+        if files.contains_key(&task_file) {
+            return Err(format!("文件定义重复: {task_file}"));
+        }
+        files.insert(task_file.clone(), command.yaml);
+        let params = command
+            .params
+            .into_iter()
+            .map(|param| {
+                let code = param.code.trim().to_owned();
+                let name = if param.name.trim().is_empty() {
+                    code.clone()
+                } else {
+                    param.name.trim().to_owned()
+                };
+                ParamDto {
+                    name,
+                    code,
+                    kind: if param.kind.trim().is_empty() {
+                        "string".to_owned()
+                    } else {
+                        param.kind.trim().to_owned()
+                    },
+                    enum_values: param.enum_values,
+                    default: param
+                        .default
+                        .unwrap_or_else(|| Value::String(String::new())),
+                    required: param.required,
+                    description: param.description,
+                    min: param.min,
+                    max: param.max,
+                }
+            })
+            .collect();
+        commands.push(CommandDto {
+            name: if command.name.trim().is_empty() {
+                "执行任务".to_owned()
+            } else {
+                command.name.trim().to_owned()
+            },
+            task_file,
+            description: command.description,
+            params,
+        });
+    }
+
+    let base_task_code = input
+        .base_task_code
+        .map(|value| value.trim().to_owned())
+        .filter(|value| !value.is_empty());
+    let base_md5 = input
+        .base_md5
+        .map(|value| value.trim().to_owned())
+        .filter(|value| !value.is_empty());
+    Ok(PackageSourceDto {
+        info: PackageInfoDto {
+            id: String::new(),
+            task_code,
+            name,
+            author,
+            download_url: String::new(),
+            task_type,
+            version: version.clone(),
+            description,
+        },
+        commands,
+        files,
+        info_text,
+        version,
+        base_task_code,
+        base_md5,
+    })
+}
+
+async fn automation_task_save_tool(runtime: &AiRuntime, args: Value) -> Result<Value, String> {
+    let source = build_package_source(args)?;
+    match runtime.automation.task_save(source) {
+        Ok((task_code, md5, version, name)) => {
+            emit(
+                &runtime.bus,
+                AppEvent::AutomationTasksChanged(AutomationTasksChangedEvent {
+                    task_code: task_code.clone(),
+                    md5: md5.clone(),
+                    version: version.clone(),
+                    name: name.clone(),
+                }),
+            );
+            Ok(json!({
+                "saved": true,
+                "taskCode": task_code,
+                "md5": md5,
+                "version": version,
+                "name": name,
+                "exportable": true,
+                "hint": "任务已保存到本地任务库，可在「任务自动化 → 任务库」列表查看、运行、编辑或导出 zip。",
+            }))
+        }
+        Err(error) => Err(error_message(error)),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::automation::AutomationManager;
+    use crate::event::event_bus;
+
+    #[test]
+    fn builds_package_source_with_commands_params_and_files() {
+        let source = build_package_source(json!({
+            "taskCode": "install-nginx",
+            "name": "安装 Nginx",
+            "version": "v1.2",
+            "description": "安装 nginx 并启动",
+            "commands": [{
+                "name": "安装并启动",
+                "taskFile": "task.yaml",
+                "yaml": "tasks:\n  - name: install\n    steps:\n      - run: echo ${pkg}\n        become: true\n",
+                "params": [{
+                    "code": "pkg",
+                    "name": "软件包",
+                    "type": "string",
+                    "default": "nginx",
+                    "required": true,
+                    "description": "apt package"
+                }]
+            }],
+            "files": { "notes.txt": "extra file" }
+        }))
+        .expect("source");
+        assert_eq!(source.info.task_code, "install-nginx");
+        assert_eq!(source.info.author, "AI");
+        assert_eq!(source.info.task_type, "custom");
+        assert_eq!(source.version, "v1.2");
+        assert_eq!(source.commands[0].task_file, "task.yaml");
+        assert_eq!(source.commands[0].params[0].code, "pkg");
+        assert_eq!(source.commands[0].params[0].default, json!("nginx"));
+        assert!(source.files.contains_key("task.yaml"));
+        assert_eq!(
+            source.files.get("notes.txt").map(String::as_str),
+            Some("extra file")
+        );
+        ssh_automation::TaskFile::load_from_str(&source.files["task.yaml"]).expect("valid yaml");
+    }
+
+    #[test]
+    fn rejects_missing_commands_or_yaml() {
+        assert!(build_package_source(json!({"taskCode": "x", "name": "x"})).is_err());
+        assert!(
+            build_package_source(json!({
+                "taskCode": "x",
+                "name": "x",
+                "commands": [{"name": "run", "taskFile": "task.yaml", "yaml": "  "}]
+            }))
+            .is_err()
+        );
+    }
+
+    #[tokio::test]
+    async fn saves_authored_task_to_local_library_and_exports_zip() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let manager = AutomationManager::new(dir.path(), event_bus()).expect("manager");
+        let source = build_package_source(json!({
+            "taskCode": "install-nginx",
+            "name": "安装并启动 Nginx",
+            "description": "安装 nginx 并设置开机自启",
+            "commands": [{
+                "name": "安装 Nginx",
+                "taskFile": "task.yaml",
+                "yaml": "tasks:\n  - name: install\n    steps:\n      - run: echo installing\n        become: true\n"
+            }]
+        }))
+        .expect("source");
+        let (task_code, md5, version, name) = manager.task_save(source).expect("save");
+        assert_eq!(task_code, "install-nginx");
+        assert_eq!(version, "v1.0");
+        assert_eq!(name, "安装并启动 Nginx");
+        assert_eq!(md5.len(), 32);
+
+        let list = manager.tasks_list("").await;
+        let group = list
+            .groups
+            .iter()
+            .find(|group| group.task_code == "install-nginx")
+            .expect("saved task listed");
+        let saved = group
+            .versions
+            .iter()
+            .find(|version| version.md5 == md5)
+            .expect("saved version listed");
+        assert_eq!(saved.status, "local_only");
+        assert_eq!(saved.name, "安装并启动 Nginx");
+
+        let zip_path = dir.path().join("install-nginx.zip");
+        manager
+            .task_export_zip(&task_code, &md5, zip_path.to_str().expect("zip path utf8"))
+            .expect("export zip");
+        assert!(std::fs::metadata(&zip_path).expect("zip metadata").len() > 0);
     }
 }

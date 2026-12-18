@@ -94,6 +94,9 @@ fn forward(app: &tauri::AppHandle, event: AppEvent) {
         AppEvent::AutomationDone(payload) => {
             let _ = app.emit("automation:done", payload);
         }
+        AppEvent::AutomationTasksChanged(payload) => {
+            let _ = app.emit("automation:tasks_changed", payload);
+        }
         AppEvent::AiDelta(payload) => {
             let _ = app.emit("ai:delta", payload);
         }

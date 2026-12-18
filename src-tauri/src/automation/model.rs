@@ -345,6 +345,15 @@ pub struct AutomationDoneEvent {
 
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
+pub struct AutomationTasksChangedEvent {
+    pub task_code: String,
+    pub md5: String,
+    pub version: String,
+    pub name: String,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
 pub struct RunInfoDto {
     pub run_id: String,
     pub status: String,

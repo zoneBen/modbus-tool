@@ -36,7 +36,7 @@
 - SSH / SFTP：`ssh_targets`、`ssh_list`、`ssh_execute`、`ssh_connect/disconnect`、`ssh_send/read`、`ssh_sftp_list`、`ssh_upload/download`、`ssh_mkdir/remove/rename`
 - 数据库：`db_targets`、`db_list/connect/disconnect`、`db_databases/tables/table_data/table_meta/query`、`db_update_row`、`db_compare_*`、`db_import_sql`
 - MQTT：`mqtt_brokers`、`mqtt_publish/subscribe/unsubscribe/stop`
-- 自动化：`automation_projects_list`、`automation_tasks_list`、`automation_task_source/validate`、`automation_history_*`、`automation_host_audit`、`automation_run/stop/runs_list`
+- 自动化：`automation_projects_list`、`automation_tasks_list`、`automation_task_source/validate/save`（生成/更新本地任务包，保存后显示在任务库并可导出 zip）、`automation_history_*`、`automation_host_audit`、`automation_run/stop/runs_list`
 - 文件服务：`fileserver_status/start/stop`
 - 知识库：`current_alerts`、`recent_frames`、`reports_search`、`reports_save`
 

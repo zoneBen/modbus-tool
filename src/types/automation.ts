@@ -238,6 +238,13 @@ export interface AutomationStateEvent {
   hosts: HostRunState[];
 }
 
+export interface AutomationTasksChangedEvent {
+  taskCode: string;
+  md5: string;
+  version: string;
+  name: string;
+}
+
 export interface AutomationDoneEvent {
   runId: string;
   status: string;

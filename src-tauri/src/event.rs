@@ -3,7 +3,9 @@
 use tokio::sync::broadcast;
 
 use crate::ai::model::{AiDeltaEvent, AiDoneEvent, AiToolCallEvent, AiToolResultEvent};
-use crate::automation::model::{AutomationDoneEvent, AutomationLogEvent, AutomationStateEvent};
+use crate::automation::model::{
+    AutomationDoneEvent, AutomationLogEvent, AutomationStateEvent, AutomationTasksChangedEvent,
+};
 use crate::model::{
     AlertEventDto, DebugDataDto, DebugStateDto, DefinitionSnapshotDto, FrameDto, NetworkDataDto,
     NetworkStateDto, ScanDoneDto, ScanProgressDto, ScanResultDto, SessionStatusEventDto,
@@ -41,6 +43,7 @@ pub enum AppEvent {
     AutomationLog(AutomationLogEvent),
     AutomationState(AutomationStateEvent),
     AutomationDone(AutomationDoneEvent),
+    AutomationTasksChanged(AutomationTasksChangedEvent),
     AiDelta(AiDeltaEvent),
     AiToolCall(AiToolCallEvent),
     AiToolResult(AiToolResultEvent),

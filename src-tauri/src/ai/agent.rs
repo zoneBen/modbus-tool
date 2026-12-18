@@ -493,6 +493,7 @@ async fn build_system_prompt(
          8. 当前自主级别：{}（confirm=写操作需人工确认；full=测试环境自动执行）。\n\
          9. 当前已开启的能力：{}。\n\
          10. 每个工具的输入必须符合其 JSON Schema。\n\
+         11. 用户要求创建/生成自动化任务时：可先查看 automation_tasks_list / automation_task_source 了解现有格式；调用 automation_task_save 提交任务包（taskCode、name 与 commands[].taskFile + commands[].yaml；YAML 顶层为 tasks:，支持 run/become/condition/then/else/步骤级 if/then/else 等；需要 root 的步骤设置 become: true 由自动化引擎自动 sudo 提权；用 ${{param_code}} 引用命令参数）。保存成功后会显示在「任务自动化 → 任务库」列表，可在界面运行、编辑或导出 zip；编辑已有本地任务时传入 baseTaskCode/baseMd5；YAML 校验失败时根据错误修正后重试。\n\
          当前配置快照（JSON，不含任何密码）：\n{}",
         config.autonomy.as_str(),
         enabled.join(", "),

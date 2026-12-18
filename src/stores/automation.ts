@@ -1,6 +1,7 @@
 import { defineStore } from "pinia";
 import { reactive, ref } from "vue";
 import { ipc } from "@/lib/ipc";
+import { useSettingsStore } from "./settings";
 import type {
   AnnouncementItem,
   AutomationDoneEvent,
@@ -111,6 +112,9 @@ export const useAutomationStore = defineStore("automation", () => {
     await ipc.on("automation:log", applyLog);
     await ipc.on("automation:state", applyState);
     await ipc.on("automation:done", applyDone);
+    await ipc.on("automation:tasks_changed", () => {
+      void refreshTasks(useSettingsStore().automationServerUrl);
+    });
     try {
       const active = await ipc.automationRunsList();
       for (const info of active) {
