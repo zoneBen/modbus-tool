@@ -94,9 +94,18 @@ export function normalizeAiConfig(input: Partial<AiConfig> | null | undefined): 
       : profiles[0].id;
   const activeProvider =
     profiles.find((profile) => profile.id === activeProfileId)?.provider ?? profiles[0].provider;
+  const mcpHttpPort =
+    typeof input?.mcpHttpPort === "number" &&
+    Number.isFinite(input.mcpHttpPort) &&
+    input.mcpHttpPort >= 1 &&
+    input.mcpHttpPort <= 65535
+      ? Math.round(input.mcpHttpPort)
+      : base.mcpHttpPort;
   return {
     enabled: Boolean(input?.enabled ?? base.enabled),
     mcpEnabled: Boolean(input?.mcpEnabled ?? base.mcpEnabled),
+    mcpHttpEnabled: Boolean(input?.mcpHttpEnabled ?? base.mcpHttpEnabled),
+    mcpHttpPort,
     autonomy: input?.autonomy === "full" ? "full" : "confirm",
     provider: { ...activeProvider },
     profiles,

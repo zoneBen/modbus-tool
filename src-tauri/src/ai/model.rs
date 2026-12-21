@@ -146,7 +146,12 @@ pub struct AiProviderProfile {
 }
 
 pub const DEFAULT_PROFILE_ID: &str = "default";
+pub const MCP_HTTP_PORT: u16 = 8330;
 const MAX_PROVIDER_PROFILES: usize = 20;
+
+fn default_mcp_http_port() -> u16 {
+    MCP_HTTP_PORT
+}
 
 impl Default for AiProviderConfig {
     fn default() -> Self {
@@ -207,6 +212,11 @@ pub struct AiConfig {
     pub enabled: bool,
     #[serde(default)]
     pub mcp_enabled: bool,
+    /// Serve MCP over Streamable HTTP on all interfaces (LAN accessible).
+    #[serde(default)]
+    pub mcp_http_enabled: bool,
+    #[serde(default = "default_mcp_http_port")]
+    pub mcp_http_port: u16,
     #[serde(default)]
     pub autonomy: AutonomyMode,
     #[serde(default)]
@@ -245,6 +255,8 @@ impl Default for AiConfig {
         Self {
             enabled: false,
             mcp_enabled: false,
+            mcp_http_enabled: false,
+            mcp_http_port: MCP_HTTP_PORT,
             autonomy: AutonomyMode::Confirm,
             provider: AiProviderConfig::default(),
             profiles: Vec::new(),

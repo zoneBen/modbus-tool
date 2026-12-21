@@ -31,6 +31,8 @@ export interface AiProviderProfile {
 export interface AiConfig {
   enabled: boolean;
   mcpEnabled: boolean;
+  mcpHttpEnabled: boolean;
+  mcpHttpPort: number;
   autonomy: AutonomyMode;
   provider: AiProviderConfig;
   profiles: AiProviderProfile[];
@@ -47,6 +49,13 @@ export interface AiConfigView {
   config: AiConfig;
   apiKeyConfigured: boolean;
   apiKeysConfigured?: Record<string, boolean>;
+}
+
+export interface AiMcpHttpStatus {
+  running: boolean;
+  port: number | null;
+  urls: string[];
+  error: string | null;
 }
 
 export interface AiAttachment {
@@ -274,6 +283,8 @@ export const DEFAULT_AI_PROVIDER: AiProviderConfig = {
 export const DEFAULT_AI_CONFIG: AiConfig = {
   enabled: false,
   mcpEnabled: false,
+  mcpHttpEnabled: false,
+  mcpHttpPort: 8330,
   autonomy: "confirm",
   provider: { ...DEFAULT_AI_PROVIDER },
   profiles: [{ id: "default", name: "默认配置", provider: { ...DEFAULT_AI_PROVIDER } }],

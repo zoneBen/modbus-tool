@@ -23,6 +23,34 @@ use crate::tools::{
     DatabaseManager, FileServerManager, MqttManager, SshSessionManager, ToolsManager,
 };
 
+/// Transport a JSON-RPC request arrived on. Each transport has its own switch
+/// in `config.json`; the protocol handling itself is shared.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum McpChannel {
+    Stdio,
+    Http,
+}
+
+impl McpChannel {
+    fn enabled(self, config: &ai::model::AiConfig) -> bool {
+        match self {
+            Self::Stdio => config.mcp_enabled,
+            Self::Http => config.mcp_http_enabled,
+        }
+    }
+
+    fn disabled_message(self) -> &'static str {
+        match self {
+            Self::Stdio => {
+                "MCP 工具入口未启用：请在应用 设置 → AI 助手 中开启「启用 MCP 工具入口」。"
+            }
+            Self::Http => {
+                "HTTP MCP 服务未启用：请在应用 设置 → AI 助手 中开启「启用 HTTP / 局域网 MCP 服务」。"
+            }
+        }
+    }
+}
+
 pub fn run() -> Result<(), String> {
     let _ = rustls::crypto::ring::default_provider().install_default();
     let runtime = tokio::runtime::Builder::new_multi_thread()
@@ -75,7 +103,7 @@ async fn serve() -> Result<(), String> {
             continue;
         }
         let response = match serde_json::from_str::<Value>(trimmed) {
-            Ok(request) => handle(&runtime, request).await,
+            Ok(request) => handle(&runtime, request, McpChannel::Stdio).await,
             Err(error) => Some(json!({
                 "jsonrpc": "2.0",
                 "id": Value::Null,
@@ -112,7 +140,11 @@ async fn serve() -> Result<(), String> {
     Ok(())
 }
 
-async fn handle(runtime: &AiRuntime, request: Value) -> Option<Value> {
+pub(crate) async fn handle(
+    runtime: &AiRuntime,
+    request: Value,
+    channel: McpChannel,
+) -> Option<Value> {
     let id = request.get("id").cloned();
     let method = request
         .get("method")
@@ -124,6 +156,7 @@ async fn handle(runtime: &AiRuntime, request: Value) -> Option<Value> {
     let id = id?;
 
     let config = ai::load_config(&runtime.app_data_dir);
+    let enabled = channel.enabled(&config);
     let result = match method {
         "initialize" => Ok(json!({
             "protocolVersion": params
@@ -139,7 +172,7 @@ async fn handle(runtime: &AiRuntime, request: Value) -> Option<Value> {
         })),
         "ping" => Ok(json!({})),
         "tools/list" => {
-            let tools = if config.mcp_enabled {
+            let tools = if enabled {
                 ai::tools::mcp_tools(&config)
             } else {
                 Vec::new()
@@ -147,10 +180,8 @@ async fn handle(runtime: &AiRuntime, request: Value) -> Option<Value> {
             Ok(json!({ "tools": tools }))
         }
         "tools/call" => {
-            if !config.mcp_enabled {
-                Ok(error_content(
-                    "MCP 工具入口未启用：请在应用 设置 → AI 助手 中开启「MCP 服务」。",
-                ))
+            if !enabled {
+                Ok(error_content(channel.disabled_message()))
             } else {
                 let name = params
                     .get("name")

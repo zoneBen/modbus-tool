@@ -3,6 +3,7 @@ mod automation;
 mod commands;
 mod event;
 mod frames;
+mod mcp_http;
 mod mcp_stdio;
 mod model;
 mod network;
@@ -194,6 +195,7 @@ pub fn run() {
                     }
                     if let Some(ai) = ai {
                         ai.stop_all();
+                        ai.stop_mcp_http().await;
                     }
                 });
             }
@@ -224,7 +226,11 @@ pub fn run() {
                 app_data_dir: app_data_dir.clone(),
                 store: ai_store,
             };
-            app.manage(Arc::new(ai::AiManager::new(ai_runtime)));
+            let ai_manager = Arc::new(ai::AiManager::new(ai_runtime));
+            app.manage(ai_manager.clone());
+            tauri::async_runtime::spawn(async move {
+                ai_manager.sync_mcp_http().await;
+            });
             let handle = app.handle().clone();
             let mut receiver = setup_bus.subscribe();
             tauri::async_runtime::spawn(async move {
@@ -365,6 +371,7 @@ pub fn run() {
             automation::commands::automation_runs_list,
             ai::ai_config_get,
             ai::ai_config_save,
+            ai::ai_mcp_http_status,
             ai::ai_test_connection,
             ai::ai_chat_send,
             ai::ai_chat_stop,

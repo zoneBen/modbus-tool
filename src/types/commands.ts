@@ -6,6 +6,7 @@ import type {
   AiCompactResult,
   AiConfig,
   AiConfigView,
+  AiMcpHttpStatus,
   AiConversationDetail,
   AiConversationSummary,
   AiDeltaEvent,
@@ -369,6 +370,7 @@ export interface IpcApi {
   automationRunsList(): Promise<RunInfo[]>;
   aiConfigGet(): Promise<AiConfigView>;
   aiConfigSave(config: AiConfig): Promise<AiConfigView>;
+  aiMcpHttpStatus(): Promise<AiMcpHttpStatus>;
   aiTestConnection(provider?: AiProviderConfig | null, profileId?: string | null): Promise<string>;
   aiChatSend(request: AiChatRequest): Promise<AiChatStart>;
   aiChatSteer(runId: string, message: string, attachments?: AiAttachment[]): Promise<void>;

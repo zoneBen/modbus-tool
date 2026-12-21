@@ -115,6 +115,15 @@ export const AI_ZH_EXTRA = {
         "允许外部 MCP 客户端通过 --mcp 调用同一套工具注册表（仍受上方能力开关约束）。",
       mcpUsage:
         "启动方式：modbus-tool.exe --mcp（JSON-RPC over stdio）。外部 MCP 的写操作仅在「完全权限」下允许，所有调用同样写入审计。",
+      mcpHttpEnabled: "启用 HTTP / 局域网 MCP 服务",
+      mcpHttpEnabledHint:
+        "应用运行期间在全部网卡上监听 HTTP 端口，供局域网内的外部程序通过 MCP Streamable HTTP 远程调用同一套工具注册表（仍受能力开关与自主级别约束）。",
+      mcpHttpPort: "HTTP 监听端口（1-65535）",
+      mcpHttpInvalidPort: "端口号必须是 1 到 65535 之间的整数",
+      mcpHttpRunning: "运行中：",
+      mcpHttpStopped: "未运行（保存并启用后启动）",
+      mcpHttpUsage:
+        "远程调用地址：POST http://<本机IP>:端口/mcp（JSON-RPC 2.0，Content-Type: application/json）；本机调试可用 http://127.0.0.1:端口/mcp，健康检查 GET /health。写操作仍需「完全权限」，调用记入审计。",
       test: "测试连接",
       testing: "测试中…",
       save: "保存 AI 配置",
@@ -415,6 +424,15 @@ export const AI_EN_EXTRA = {
         "Allow external MCP clients to call the same tool registry via --mcp (still bounded by the capability switches above).",
       mcpUsage:
         "Launch: modbus-tool.exe --mcp (JSON-RPC over stdio). External MCP write calls require Full permission and are audited as well.",
+      mcpHttpEnabled: "Enable HTTP / LAN MCP server",
+      mcpHttpEnabledHint:
+        "While the app is running, listen on all network interfaces so external programs on the LAN can call the same tool registry over MCP Streamable HTTP (still bounded by the capability switches and autonomy mode).",
+      mcpHttpPort: "HTTP listen port (1-65535)",
+      mcpHttpInvalidPort: "Port must be an integer between 1 and 65535",
+      mcpHttpRunning: "Running:",
+      mcpHttpStopped: "Not running (starts after saving with the switch on)",
+      mcpHttpUsage:
+        "Remote endpoint: POST http://<host-ip>:port/mcp (JSON-RPC 2.0, Content-Type: application/json); local: http://127.0.0.1:port/mcp; health check: GET /health. Write calls still require Full permission and are audited.",
       test: "Test connection",
       testing: "Testing…",
       save: "Save AI config",

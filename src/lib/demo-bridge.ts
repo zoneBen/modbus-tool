@@ -6,6 +6,7 @@ import type {
   AiChatStart,
   AiConfig,
   AiConfigView,
+  AiMcpHttpStatus,
   AiConversationDetail,
   AiConversationSummary,
   AiProviderConfig,
@@ -3795,6 +3796,8 @@ connected
   let demoAiConfig: AiConfig = {
     enabled: false,
     mcpEnabled: false,
+    mcpHttpEnabled: false,
+    mcpHttpPort: 8330,
     autonomy: "confirm",
     provider: { ...demoAiProvider },
     profiles: [{ id: "default", name: "默认配置", provider: { ...demoAiProvider } }],
@@ -3845,6 +3848,19 @@ connected
   async function aiConfigSave(config: AiConfig): Promise<AiConfigView> {
     demoAiConfig = normalizeAiConfig(config);
     return demoAiConfigView();
+  }
+
+  async function aiMcpHttpStatus(): Promise<AiMcpHttpStatus> {
+    if (!demoAiConfig.mcpHttpEnabled) {
+      return { running: false, port: null, urls: [], error: null };
+    }
+    const port = demoAiConfig.mcpHttpPort;
+    return {
+      running: true,
+      port,
+      urls: [`http://127.0.0.1:${port}/mcp`],
+      error: null,
+    };
   }
 
   async function aiTestConnection(
@@ -4238,6 +4254,7 @@ connected
     automationRunsList,
     aiConfigGet,
     aiConfigSave,
+    aiMcpHttpStatus,
     aiTestConnection,
     aiChatSend,
     aiChatSteer,

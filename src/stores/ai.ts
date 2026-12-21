@@ -19,6 +19,7 @@ import type {
   AiDeltaEvent,
   AiDiagnosticRecord,
   AiDoneEvent,
+  AiMcpHttpStatus,
   AiMessageDto,
   AiProviderConfig,
   AiReasoningEvent,
@@ -70,6 +71,12 @@ export const useAiStore = defineStore("ai", () => {
   const apiKeysConfigured = ref<Record<string, boolean>>({});
   const configLoaded = ref(false);
   const configError = ref<string | null>(null);
+  const mcpHttpStatus = ref<AiMcpHttpStatus>({
+    running: false,
+    port: null,
+    urls: [],
+    error: null,
+  });
 
   const conversations = ref<AiConversationSummary[]>([]);
   const activeConversationId = ref<string | null>(null);
@@ -136,6 +143,15 @@ export const useAiStore = defineStore("ai", () => {
   async function saveConfig(next: AiConfig): Promise<void> {
     const view = await ipc.aiConfigSave(normalizeAiConfig(next));
     applyConfigView(view);
+    await refreshMcpHttpStatus();
+  }
+
+  async function refreshMcpHttpStatus(): Promise<void> {
+    try {
+      mcpHttpStatus.value = await ipc.aiMcpHttpStatus();
+    } catch {
+      mcpHttpStatus.value = { running: false, port: null, urls: [], error: null };
+    }
   }
 
   async function saveApiKey(value: string, profileId?: string): Promise<void> {
@@ -445,6 +461,7 @@ export const useAiStore = defineStore("ai", () => {
     });
     await Promise.all([
       refreshConfig(),
+      refreshMcpHttpStatus(),
       refreshConversations(),
       refreshAudit(),
       refreshReports(),
@@ -458,6 +475,7 @@ export const useAiStore = defineStore("ai", () => {
     apiKeysConfigured,
     configLoaded,
     configError,
+    mcpHttpStatus,
     conversations,
     activeConversationId,
     messages,
@@ -480,6 +498,7 @@ export const useAiStore = defineStore("ai", () => {
     diagnosticsError,
     init,
     refreshConfig,
+    refreshMcpHttpStatus,
     saveConfig,
     saveApiKey,
     clearApiKey,

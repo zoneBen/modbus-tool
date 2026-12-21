@@ -21,6 +21,7 @@ use serde_json::Value;
 use tauri::{AppHandle, Manager, State};
 use tokio::sync::oneshot;
 
+use crate::mcp_http::{McpHttpManager, McpHttpStatusDto};
 use crate::tools::model::{ToolErrorDto, ToolResult};
 use crate::tools::secrets;
 
@@ -241,6 +242,7 @@ pub struct AiManager {
     pub runtime: AiRuntime,
     approvals: Arc<ApprovalBroker>,
     runs: Mutex<HashMap<String, RunControl>>,
+    mcp_http: McpHttpManager,
 }
 
 impl AiManager {
@@ -249,7 +251,22 @@ impl AiManager {
             runtime,
             approvals: Arc::new(ApprovalBroker::default()),
             runs: Mutex::new(HashMap::new()),
+            mcp_http: McpHttpManager::new(),
         }
+    }
+
+    /// Reconcile the HTTP MCP listener with the saved configuration.
+    pub async fn sync_mcp_http(&self) {
+        let config = load_config(&self.runtime.app_data_dir);
+        self.mcp_http.apply(&self.runtime, &config).await;
+    }
+
+    pub async fn stop_mcp_http(&self) {
+        self.mcp_http.stop().await;
+    }
+
+    pub async fn mcp_http_status(&self) -> McpHttpStatusDto {
+        self.mcp_http.status().await
     }
 
     fn api_key_for_profile(&self, profile_id: &str) -> String {
@@ -582,10 +599,22 @@ pub fn ai_config_get(app: AppHandle) -> ToolResult<AiConfigView> {
 }
 
 #[tauri::command]
-pub fn ai_config_save(app: AppHandle, config: AiConfig) -> ToolResult<AiConfigView> {
+pub async fn ai_config_save(
+    app: AppHandle,
+    manager: State<'_, Arc<AiManager>>,
+    config: AiConfig,
+) -> ToolResult<AiConfigView> {
     let dir = app_data_dir(&app)?;
     save_config_file(&dir, &config).map_err(ai_error)?;
+    manager.sync_mcp_http().await;
     Ok(config_view(&dir))
+}
+
+#[tauri::command]
+pub async fn ai_mcp_http_status(
+    manager: State<'_, Arc<AiManager>>,
+) -> ToolResult<McpHttpStatusDto> {
+    Ok(manager.mcp_http_status().await)
 }
 
 #[tauri::command]
@@ -731,6 +760,8 @@ mod tests {
         let config = AiConfig {
             enabled: true,
             mcp_enabled: true,
+            mcp_http_enabled: true,
+            mcp_http_port: 9100,
             autonomy: AutonomyMode::Full,
             provider: AiProviderConfig {
                 base_url: "https://api.deepseek.com".to_owned(),
@@ -747,6 +778,8 @@ mod tests {
         let loaded = load_config(dir.path());
         assert!(loaded.enabled);
         assert!(loaded.mcp_enabled);
+        assert!(loaded.mcp_http_enabled);
+        assert_eq!(loaded.mcp_http_port, 9100);
         assert!(matches!(loaded.autonomy, AutonomyMode::Full));
         assert_eq!(loaded.provider.model, "deepseek-chat");
         assert!(!loaded.capabilities.ssh);
@@ -760,6 +793,9 @@ mod tests {
         let config = AiConfig::default();
         assert!(!config.enabled);
         assert!(!config.mcp_enabled);
+        assert!(!config.mcp_http_enabled);
+        assert_eq!(config.mcp_http_port, model::MCP_HTTP_PORT);
+        assert_eq!(config.mcp_http_port, 8330);
         assert!(matches!(config.autonomy, AutonomyMode::Confirm));
         assert!(config.capabilities.ssh);
         assert!(config.capabilities.database);

@@ -113,6 +113,18 @@ describe("normalizeAiConfig", () => {
     expect(normalized.skillsDir).toBe("");
     expect(normalized.autoCompact).toBe(true);
     expect(normalized.autoCompactChars).toBe(200000);
+    expect(normalized.mcpHttpEnabled).toBe(false);
+    expect(normalized.mcpHttpPort).toBe(8330);
+  });
+
+  it("keeps a valid HTTP MCP port and falls back on invalid values", () => {
+    expect(normalizeAiConfig({ mcpHttpEnabled: true, mcpHttpPort: 9100 })).toMatchObject({
+      mcpHttpEnabled: true,
+      mcpHttpPort: 9100,
+    });
+    expect(normalizeAiConfig({ mcpHttpPort: 0 }).mcpHttpPort).toBe(8330);
+    expect(normalizeAiConfig({ mcpHttpPort: 70000 }).mcpHttpPort).toBe(8330);
+    expect(normalizeAiConfig({ mcpHttpPort: Number.NaN }).mcpHttpPort).toBe(8330);
   });
 
   it("keeps anthropic protocol when configured", () => {

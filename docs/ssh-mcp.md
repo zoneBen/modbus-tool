@@ -1,5 +1,7 @@
 # MCP / AI 统一工具接口
 
+> 完整的外部客户端接入指南（配置路径、协议示例、客户端配置、故障排查）见 [`mcp.md`](./mcp.md)。
+
 `modbus-tool.exe --mcp` 以 JSON-RPC 2.0 over stdio 暴露统一 Tool Registry，供外部 AI/MCP 客户端调用；应用内「AI 助手」使用同一套注册表。
 
 ## 配置与开关

@@ -105,6 +105,7 @@ import type {
   AiCompactResult,
   AiConfig,
   AiConfigView,
+  AiMcpHttpStatus,
   AiConversationDetail,
   AiConversationSummary,
   AiDiagnosticRecord,
@@ -379,6 +380,7 @@ function createTauriBridge(): IpcApi {
     automationRunsList: () => invoke<RunInfo[]>("automation_runs_list"),
     aiConfigGet: () => invoke<AiConfigView>("ai_config_get"),
     aiConfigSave: (config: AiConfig) => invoke<AiConfigView>("ai_config_save", { config }),
+    aiMcpHttpStatus: () => invoke<AiMcpHttpStatus>("ai_mcp_http_status"),
     aiTestConnection: (provider?: AiProviderConfig | null, profileId?: string | null) =>
       invoke<string>("ai_test_connection", {
         provider: provider ?? null,

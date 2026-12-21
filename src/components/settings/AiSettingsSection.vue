@@ -33,8 +33,10 @@ const ai = useAiStore();
 
 const draft = ref(normalizeAiConfig(ai.config));
 const configError = computed<string | null>(() => ai.configError);
+const mcpHttpStatus = computed(() => ai.mcpHttpStatus);
 const apiKeyInput = ref("");
 const maxTokensInput = ref("");
+const mcpHttpPortInput = ref(String(draft.value.mcpHttpPort));
 const saving = ref(false);
 const testing = ref(false);
 const presetId = ref("");
@@ -173,6 +175,7 @@ function syncDraftFromStore(): void {
   draft.value = normalizeAiConfig(ai.config);
   const active = draft.value.profiles.find((profile) => profile.id === draft.value.activeProfileId);
   if (active) draft.value.provider = { ...active.provider };
+  mcpHttpPortInput.value = String(draft.value.mcpHttpPort);
   refreshProviderInputs();
 }
 
@@ -204,6 +207,15 @@ async function saveAiConfig(): Promise<void> {
   saving.value = true;
   try {
     commitProviderToActiveProfile();
+    const rawPort = mcpHttpPortInput.value.trim();
+    const parsedPort = rawPort ? Number(rawPort) : NaN;
+    if (!Number.isInteger(parsedPort) || parsedPort < 1 || parsedPort > 65535) {
+      toast.error(t("settingsPage.ai.saveFailed"), {
+        description: t("settingsPage.ai.mcpHttpInvalidPort"),
+      });
+      return;
+    }
+    draft.value.mcpHttpPort = parsedPort;
     const next = normalizeAiConfig(draft.value);
     const rawMaxTokens = maxTokensInput.value.trim();
     let maxTokens: number | null = null;
@@ -253,6 +265,7 @@ async function confirmClearApiKey(): Promise<void> {
 onMounted(async () => {
   await ai.refreshConfig();
   syncDraftFromStore();
+  await ai.refreshMcpHttpStatus();
 });
 </script>
 
@@ -649,6 +662,51 @@ onMounted(async () => {
     <pre
       class="mt-2 overflow-x-auto rounded-lg border border-hairline bg-well px-3 py-2 text-[11px] text-muted-foreground"
       >{{ t("settingsPage.ai.mcpUsage") }}</pre>
+
+    <div class="mt-4 flex items-center justify-between gap-4 border-t border-hairline pt-4">
+      <div class="min-w-0">
+        <p class="text-[12px] font-medium">{{ t("settingsPage.ai.mcpHttpEnabled") }}</p>
+        <p class="mt-0.5 text-[11px] leading-relaxed text-muted-foreground">
+          {{ t("settingsPage.ai.mcpHttpEnabledHint") }}
+        </p>
+      </div>
+      <Switch
+        :model-value="draft.mcpHttpEnabled"
+        @update:model-value="(checked) => (draft.mcpHttpEnabled = Boolean(checked))"
+      />
+    </div>
+    <div class="mt-3 flex flex-wrap items-end gap-3">
+      <div class="w-40">
+        <label for="ai-mcp-http-port" class="text-[11px] text-muted-foreground">
+          {{ t("settingsPage.ai.mcpHttpPort") }}
+        </label>
+        <Input
+          id="ai-mcp-http-port"
+          v-model="mcpHttpPortInput"
+          type="number"
+          min="1"
+          max="65535"
+          step="1"
+          class="mt-1 h-9 rounded-md border-hairline-strong bg-well text-[12px]"
+          autocomplete="off"
+        />
+      </div>
+      <div class="min-w-0 flex-1 pb-1 text-[11px] leading-relaxed text-muted-foreground">
+        <template v-if="mcpHttpStatus.running">
+          <span class="text-signal">{{ t("settingsPage.ai.mcpHttpRunning") }}</span>
+          <span class="ml-1 break-all">{{ mcpHttpStatus.urls.join("  ") }}</span>
+        </template>
+        <template v-else-if="mcpHttpStatus.error">
+          <span class="text-error">{{ mcpHttpStatus.error }}</span>
+        </template>
+        <template v-else>
+          {{ t("settingsPage.ai.mcpHttpStopped") }}
+        </template>
+      </div>
+    </div>
+    <p class="mt-2 text-[11px] leading-relaxed text-muted-foreground">
+      {{ t("settingsPage.ai.mcpHttpUsage") }}
+    </p>
   </section>
 
   <div class="flex flex-wrap items-center gap-2 pb-4">
