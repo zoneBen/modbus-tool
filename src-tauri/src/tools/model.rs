@@ -1475,3 +1475,69 @@ pub struct DbImportResultDto {
     pub errors: Vec<String>,
     pub elapsed_ms: f64,
 }
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DbCreateDatabaseInput {
+    pub session_id: String,
+    pub name: String,
+    #[serde(default)]
+    pub charset: Option<String>,
+    #[serde(default)]
+    pub collation: Option<String>,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DbInsertRowInput {
+    pub session_id: String,
+    #[serde(default)]
+    pub database: Option<String>,
+    pub table: String,
+    #[serde(default)]
+    pub values: Vec<DbUpdateValueInput>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DbInsertRowResultDto {
+    pub rows_affected: u64,
+    pub last_insert_id: Option<u64>,
+    pub elapsed_ms: f64,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DbDeleteRowInput {
+    pub session_id: String,
+    #[serde(default)]
+    pub database: Option<String>,
+    pub table: String,
+    pub primary_keys: Vec<DbUpdateValueInput>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SshFileContentDto {
+    pub path: String,
+    pub size: u64,
+    pub modified_ms: u64,
+    /// Base64-encoded raw file bytes so the frontend can decode any encoding.
+    pub data: String,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SshWriteFileInput {
+    pub session_id: String,
+    pub path: String,
+    /// Base64-encoded raw file bytes; the editor encodes text before sending.
+    pub data: String,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SshWriteFileResultDto {
+    pub path: String,
+    pub bytes: u64,
+}

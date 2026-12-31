@@ -16,6 +16,7 @@ export type NetworkToolId =
 
 export type DevToolId =
   | "formatter"
+  | "editor"
   | "yaml"
   | "timestamp"
   | "base"
@@ -124,6 +125,12 @@ export const DEV_TOOLS: readonly ToolCatalogEntry<DevToolId>[] = [
     id: "formatter",
     labelKey: "devTools.tools.formatter.title",
     descriptionKey: "devTools.tools.formatter.description",
+    phase: 1,
+  },
+  {
+    id: "editor",
+    labelKey: "devTools.tools.editor.title",
+    descriptionKey: "devTools.tools.editor.description",
     phase: 1,
   },
   {

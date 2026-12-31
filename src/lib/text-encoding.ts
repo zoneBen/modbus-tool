@@ -46,6 +46,47 @@ export function decodeHexToText(hex: string, encoding: TextEncoding): string {
   return decodeBytesToText(hexToBytes(hex), encoding);
 }
 
+/**
+ * Decodes raw bytes without altering control characters or whitespace, for the
+ * text editors (unlike {@link decodeBytesToText}, which is for log previews).
+ */
+export function decodeBytesRaw(
+  bytes: readonly number[] | Uint8Array,
+  encoding: TextEncoding,
+): string {
+  const buffer = bytes instanceof Uint8Array ? bytes : Uint8Array.from(bytes);
+  try {
+    return new TextDecoder(encoding).decode(buffer);
+  } catch {
+    return new TextDecoder("utf-8").decode(buffer);
+  }
+}
+
+/**
+ * Detects common text encodings from BOM markers and byte validity: UTF-8 with
+ * or without BOM, UTF-16 LE/BE with BOM, and GB18030 as a fallback for
+ * non-UTF-8 Chinese configuration files.
+ */
+export function detectTextEncoding(bytes: Uint8Array): TextEncoding {
+  if (bytes.length >= 3 && bytes[0] === 0xef && bytes[1] === 0xbb && bytes[2] === 0xbf) {
+    return "utf-8";
+  }
+  if (bytes.length >= 2 && bytes[0] === 0xff && bytes[1] === 0xfe) return "utf-16le";
+  if (bytes.length >= 2 && bytes[0] === 0xfe && bytes[1] === 0xff) return "utf-16be";
+  try {
+    new TextDecoder("utf-8", { fatal: true }).decode(bytes);
+    return "utf-8";
+  } catch {
+    // Not valid UTF-8; try the common Chinese encoding before giving up.
+  }
+  try {
+    new TextDecoder("gb18030", { fatal: true }).decode(bytes);
+    return "gb18030";
+  } catch {
+    return "utf-8";
+  }
+}
+
 export function hexToBytes(hex: string): number[] {
   const cleaned = hex.replace(/[^0-9a-fA-F]/g, "");
   const bytes: number[] = [];

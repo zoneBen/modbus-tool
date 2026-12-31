@@ -16,15 +16,16 @@ use uuid::Uuid;
 use crate::event::{AppEvent, EventBus, emit};
 
 use super::model::{
-    SshConnectInput, SshCwdDto, SshDataDto, SshDownloadInput, SshFileEntryDto, SshListResultDto,
-    SshReadResultDto, SshSessionStateDto, SshTransferDto, SshTransferInput, ToolErrorDto,
-    ToolResult,
+    SshConnectInput, SshCwdDto, SshDataDto, SshDownloadInput, SshFileContentDto, SshFileEntryDto,
+    SshListResultDto, SshReadResultDto, SshSessionStateDto, SshTransferDto, SshTransferInput,
+    SshWriteFileInput, SshWriteFileResultDto, ToolErrorDto, ToolResult,
 };
 
 const OUTPUT_LIMIT: usize = 512 * 1024;
 const OUTPUT_READ_LIMIT: usize = 128 * 1024;
 const TRANSFER_CHUNK: usize = 64 * 1024;
 const CWD_SCAN_LIMIT: usize = 16 * 1024;
+const MAX_EDITABLE_FILE: u64 = 8 * 1024 * 1024;
 
 const CWD_TRACKING_SNIPPET: &str = r#"if [ -n "${BASH_VERSION:-}" ]; then case "$PROMPT_COMMAND" in *__mt_osc7*) ;; *) PROMPT_COMMAND='printf "\033]7;file://%s%s\033\\" "${HOSTNAME:-localhost}" "$PWD";'"$PROMPT_COMMAND";; esac; elif [ -n "${ZSH_VERSION:-}" ]; then _mt_osc7() { printf "\033]7;file://%s%s\033\\" "${HOSTNAME:-localhost}" "$PWD"; }; (( ${precmd_functions[(I)_mt_osc7]} )) || precmd_functions+=(_mt_osc7); fi; echo"#;
 
@@ -525,6 +526,100 @@ impl SshSessionManager {
         sftp.rename(from, to)
             .await
             .map_err(|error| ToolErrorDto::new("sftpRename", error.to_string()))
+    }
+
+    /// Read a remote file as raw bytes (base64) for the built-in text editor.
+    pub async fn sftp_read_file(
+        &self,
+        session_id: &str,
+        path: &str,
+    ) -> ToolResult<SshFileContentDto> {
+        let sftp = self.sftp(session_id).await?;
+        let metadata = sftp
+            .metadata(path)
+            .await
+            .map_err(|error| ToolErrorDto::new("sftpRead", error.to_string()))?;
+        if metadata.file_type().is_dir() {
+            return Err(ToolErrorDto::new(
+                "sftpRead",
+                "Cannot open a directory as a file",
+            ));
+        }
+        if metadata.len() > MAX_EDITABLE_FILE {
+            return Err(ToolErrorDto::new(
+                "sftpFileTooLarge",
+                format!(
+                    "File is too large to edit (max {} MB)",
+                    MAX_EDITABLE_FILE / 1024 / 1024
+                ),
+            ));
+        }
+        let modified_ms = metadata
+            .modified()
+            .ok()
+            .and_then(|time| time.duration_since(UNIX_EPOCH).ok())
+            .map(|duration| duration.as_millis() as u64)
+            .unwrap_or(0);
+        let mut file = sftp
+            .open(path)
+            .await
+            .map_err(|error| ToolErrorDto::new("sftpRead", error.to_string()))?;
+        let mut buffer = Vec::with_capacity(metadata.len() as usize);
+        file.read_to_end(&mut buffer)
+            .await
+            .map_err(|error| ToolErrorDto::new("sftpRead", error.to_string()))?;
+        if buffer.len() as u64 > MAX_EDITABLE_FILE {
+            return Err(ToolErrorDto::new(
+                "sftpFileTooLarge",
+                format!(
+                    "File is too large to edit (max {} MB)",
+                    MAX_EDITABLE_FILE / 1024 / 1024
+                ),
+            ));
+        }
+        Ok(SshFileContentDto {
+            path: path.to_owned(),
+            size: buffer.len() as u64,
+            modified_ms,
+            data: base64::engine::general_purpose::STANDARD.encode(&buffer),
+        })
+    }
+
+    /// Write raw bytes (base64) back to a remote file from the text editor.
+    pub async fn sftp_write_file(
+        &self,
+        input: SshWriteFileInput,
+    ) -> ToolResult<SshWriteFileResultDto> {
+        let bytes = base64::engine::general_purpose::STANDARD
+            .decode(input.data.trim())
+            .map_err(|error| ToolErrorDto::new("invalidBase64", error.to_string()))?;
+        if bytes.len() as u64 > MAX_EDITABLE_FILE {
+            return Err(ToolErrorDto::new(
+                "sftpFileTooLarge",
+                format!(
+                    "File is too large to save (max {} MB)",
+                    MAX_EDITABLE_FILE / 1024 / 1024
+                ),
+            ));
+        }
+        let sftp = self.sftp(&input.session_id).await?;
+        let mut file = sftp
+            .create(&input.path)
+            .await
+            .map_err(|error| ToolErrorDto::new("sftpWrite", error.to_string()))?;
+        file.write_all(&bytes)
+            .await
+            .map_err(|error| ToolErrorDto::new("sftpWrite", error.to_string()))?;
+        file.flush()
+            .await
+            .map_err(|error| ToolErrorDto::new("sftpWrite", error.to_string()))?;
+        file.close()
+            .await
+            .map_err(|error| ToolErrorDto::new("sftpWrite", error.to_string()))?;
+        Ok(SshWriteFileResultDto {
+            path: input.path,
+            bytes: bytes.len() as u64,
+        })
     }
 
     pub async fn upload(&self, input: SshTransferInput) -> ToolResult<()> {

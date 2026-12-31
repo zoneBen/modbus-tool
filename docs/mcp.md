@@ -377,6 +377,8 @@ PowerShell 也可用重定向管道调试：
 补充说明：
 
 - `ssh_execute` 支持 `sudo: true`（别名 `become: true`，命令以 `sudo` 开头时自动识别），使用已保存的登录密码经 SSH 标准输入执行 `sudo -S`，超时 `timeoutMs` 最大 600000 ms。若为密钥认证且未保存密码，需远端配置免密 sudo。
+- 桌面应用会把 SSH 控制台的终端配置与数据库连接配置实时同步到应用数据目录的 `ai-inventory.json`；`ssh_targets` / `db_targets` 与 `ssh_list`（返回 `sessions` 与 `targets`）因此能识别界面中添加的终端与连接，`--mcp` 独立进程也会读取该快照（凭据仍从本机加密凭据库按 id 加载）。
+- 数据库写工具新增 `db_create_database`（MySQL `CREATE DATABASE`，可选字符集/排序规则）、`db_insert_row`、`db_delete_row`，与界面「新建数据库 / 新增行 / 删除行」共用同一实现，默认需要人工确认。
 - `automation_task_skill` 提供任务包 YAML 结构、模板语法、步骤动作与示例，生成/校验自动化任务前先读取该技能。
 - 完整的 SSH 工具参数细节见 [`ssh-mcp.md`](./ssh-mcp.md)。
 

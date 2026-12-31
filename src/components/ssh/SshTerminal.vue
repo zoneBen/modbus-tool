@@ -2,6 +2,7 @@
 import { FitAddon } from "@xterm/addon-fit";
 import { Terminal } from "@xterm/xterm";
 import "@xterm/xterm/css/xterm.css";
+import { ClipboardPaste, Copy } from "@lucide/vue";
 import { nextTick, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import { useI18n } from "vue-i18n";
 import { toast } from "vue-sonner";
@@ -16,6 +17,7 @@ const props = defineProps<{
 
 const { t } = useI18n();
 const container = ref<HTMLDivElement | null>(null);
+const menu = ref<{ x: number; y: number; hasSelection: boolean } | null>(null);
 let terminal: Terminal | null = null;
 let fitAddon: FitAddon | null = null;
 let unlistenData: (() => void) | null = null;
@@ -58,6 +60,42 @@ async function copySelection(): Promise<void> {
   }
 }
 
+function openMenu(event: MouseEvent): void {
+  const x = Math.min(event.clientX, Math.max(8, window.innerWidth - 160));
+  const y = Math.min(event.clientY, Math.max(8, window.innerHeight - 120));
+  menu.value = { x, y, hasSelection: Boolean(terminal?.hasSelection()) };
+}
+
+function closeMenu(): void {
+  menu.value = null;
+}
+
+async function copyFromMenu(): Promise<void> {
+  menu.value = null;
+  await copySelection();
+  terminal?.focus();
+}
+
+async function writeClipboardText(): Promise<void> {
+  if (!props.connected) return;
+  try {
+    const text = await navigator.clipboard.readText();
+    if (text) await ipc.toolSshWrite(props.sessionId, text);
+    terminal?.focus();
+  } catch {
+    toast.error(t("networkTools.ssh.pasteFailed"));
+  }
+}
+
+async function pasteFromMenu(): Promise<void> {
+  menu.value = null;
+  await writeClipboardText();
+}
+
+function onWindowKeydown(event: KeyboardEvent): void {
+  if (event.key === "Escape") closeMenu();
+}
+
 function scheduleFit(): void {
   window.requestAnimationFrame(() => {
     fit();
@@ -67,6 +105,8 @@ function scheduleFit(): void {
 
 onMounted(async () => {
   if (!container.value) return;
+  window.addEventListener("click", closeMenu);
+  window.addEventListener("keydown", onWindowKeydown);
   terminal = new Terminal({
     allowTransparency: true,
     convertEol: false,
@@ -112,10 +152,7 @@ onMounted(async () => {
       return false;
     }
     if (event.ctrlKey && event.shiftKey && event.code === "KeyV") {
-      void navigator.clipboard
-        .readText()
-        .then((text) => (text ? ipc.toolSshWrite(props.sessionId, text) : undefined))
-        .catch(() => undefined);
+      void writeClipboardText();
       return false;
     }
     return true;
@@ -164,6 +201,8 @@ watch(
 );
 
 onBeforeUnmount(() => {
+  window.removeEventListener("click", closeMenu);
+  window.removeEventListener("keydown", onWindowKeydown);
   observer?.disconnect();
   observer = null;
   unlistenData?.();
@@ -177,5 +216,35 @@ defineExpose({ clear, fit, focus, copySelection });
 </script>
 
 <template>
-  <div ref="container" class="h-full w-full overflow-hidden rounded-xl bg-[#0a111b] p-2" />
+  <div
+    ref="container"
+    class="h-full w-full overflow-hidden rounded-xl bg-[#0a111b] p-2"
+    @contextmenu.prevent="openMenu"
+    @click="closeMenu"
+  />
+  <div
+    v-if="menu"
+    class="fixed z-50 w-[140px] overflow-hidden rounded-lg border border-hairline-strong bg-[color:var(--glass-strong)] py-1 text-[11px] shadow-2xl shadow-black/40 backdrop-blur-xl"
+    :style="{ left: `${menu.x}px`, top: `${menu.y}px` }"
+    @click.stop
+  >
+    <button
+      type="button"
+      class="flex w-full items-center gap-2 px-3 py-1.5 text-left text-[11px] text-foreground hover:bg-overlay-1 disabled:cursor-not-allowed disabled:opacity-40"
+      :disabled="!menu.hasSelection"
+      @click="copyFromMenu"
+    >
+      <Copy class="size-3" />
+      {{ t("networkTools.ssh.contextCopy") }}
+    </button>
+    <button
+      type="button"
+      class="flex w-full items-center gap-2 px-3 py-1.5 text-left text-[11px] text-foreground hover:bg-overlay-1 disabled:cursor-not-allowed disabled:opacity-40"
+      :disabled="!connected"
+      @click="pasteFromMenu"
+    >
+      <ClipboardPaste class="size-3" />
+      {{ t("networkTools.ssh.contextPaste") }}
+    </button>
+  </div>
 </template>

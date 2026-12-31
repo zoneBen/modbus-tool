@@ -6,6 +6,7 @@ import type {
   AiChatStart,
   AiConfig,
   AiConfigView,
+  AiInventory,
   AiMcpHttpStatus,
   AiConversationDetail,
   AiConversationSummary,
@@ -75,13 +76,17 @@ import type {
   DbConnectInput,
   DbConnectionState,
   DbCompareInput,
+  DbCreateDatabaseInput,
   DbDatabase,
   DbDataCompareInput,
   DbDataCompareResult,
+  DbDeleteRowInput,
   DbExportInput,
   DbExportResult,
   DbImportInput,
   DbImportResult,
+  DbInsertRowInput,
+  DbInsertRowResult,
   DbQueryInput,
   DbQueryResult,
   DbStructureCompareResult,
@@ -128,12 +133,17 @@ import type {
   SshConnectInput,
   SshDownloadInput,
   SshFileEntry,
+  SshFileContent,
   SshInput,
   SshListResult,
   SshReadResult,
   SshResult,
   SshSessionState,
   SshTransferInput,
+  SshWriteFileInput,
+  SshWriteFileResult,
+  LocalFileContent,
+  LocalFileWriteResult,
   SslCertInput,
   SslCertResult,
   TelnetResult,
@@ -500,6 +510,9 @@ export function createDemoBridge(): IpcApi {
     string,
     { state: DbConnectionState; engine: "mysql" | "sqlite"; database: string }
   >();
+  const demoDbExtraDatabases: string[] = [];
+  const demoSshFileContents = new Map<string, string>();
+  const demoLocalFiles = new Map<string, string>();
   const demoSshSessions = new Map<
     string,
     {
@@ -1536,6 +1549,40 @@ export function createDemoBridge(): IpcApi {
   async function readTextFile(_path: string): Promise<string> {
     await demoWait(80);
     return "name: modbus-tool\nversion: 0.6.0\nports:\n  - 502\n  - 1502\n";
+  }
+
+  function demoBytesToBase64(text: string): string {
+    const bytes = new TextEncoder().encode(text);
+    let binary = "";
+    for (const byte of bytes) binary += String.fromCharCode(byte);
+    return btoa(binary);
+  }
+
+  function demoBase64ToText(value: string): string {
+    try {
+      const binary = atob(value);
+      const bytes = new Uint8Array(binary.length);
+      for (let index = 0; index < binary.length; index += 1)
+        bytes[index] = binary.charCodeAt(index);
+      return new TextDecoder().decode(bytes);
+    } catch {
+      return "";
+    }
+  }
+
+  async function readFileBase64(path: string): Promise<LocalFileContent> {
+    await demoWait(120);
+    const text =
+      demoLocalFiles.get(path) ?? "server:\n  host: 127.0.0.1\n  port: 8080\n  tls: false\n";
+    const data = demoBytesToBase64(text);
+    return { path, size: text.length, modifiedMs: Date.now(), data };
+  }
+
+  async function writeFileBase64(path: string, data: string): Promise<LocalFileWriteResult> {
+    await demoWait(140);
+    const text = demoBase64ToText(data);
+    demoLocalFiles.set(path, text);
+    return { path, bytes: text.length };
   }
 
   let toolTaskSequence = 0;
@@ -2851,6 +2898,32 @@ connected
     await demoWait(100);
   }
 
+  async function toolSshSftpReadFile(sessionId: string, path: string): Promise<SshFileContent> {
+    await demoWait(140);
+    if (!demoSshSessions.has(sessionId)) {
+      throw { code: "sshSessionMissing", detail: "SSH session is not connected" };
+    }
+    const text =
+      demoSshFileContents.get(path) ??
+      (path.endsWith(".json")
+        ? '{"security":{"allow_anonymous":false,"users":[{"username":"admin","password":"change-me"}]}}\n'
+        : path.endsWith(".yaml") || path.endsWith(".yml")
+          ? "listen:\n  host: 0.0.0.0\n  port: 9001\nvariables:\n  - name: demo\n    value: 1\n"
+          : "# demo config\nlistener 1883 0.0.0.0\nallow_anonymous false\n");
+    const data = demoBytesToBase64(text);
+    return { path, size: text.length, modifiedMs: Date.now(), data };
+  }
+
+  async function toolSshSftpWriteFile(input: SshWriteFileInput): Promise<SshWriteFileResult> {
+    await demoWait(160);
+    if (!demoSshSessions.has(input.sessionId)) {
+      throw { code: "sshSessionMissing", detail: "SSH session is not connected" };
+    }
+    const text = demoBase64ToText(input.data);
+    demoSshFileContents.set(input.path, text);
+    return { path: input.path, bytes: text.length };
+  }
+
   async function toolSshTransfer(
     sessionId: string,
     direction: "upload" | "download",
@@ -2942,7 +3015,12 @@ connected
 
   function demoDbDatabases(engine: "mysql" | "sqlite"): DbDatabase[] {
     if (engine === "sqlite") return [{ name: "main" }];
-    return [{ name: "shop" }, { name: "analytics" }, { name: "information_schema" }];
+    return [
+      { name: "shop" },
+      { name: "analytics" },
+      ...demoDbExtraDatabases.map((name) => ({ name })),
+      { name: "information_schema" },
+    ];
   }
 
   function demoDbTables(database: string): DbTable[] {
@@ -3140,6 +3218,30 @@ connected
       throw { code: "dbNoPrimaryKey", detail: "This table has no primary key" };
     }
     return { rowsAffected: 1, elapsedMs: 12.4 };
+  }
+
+  async function toolDbInsertRow(input: DbInsertRowInput): Promise<DbInsertRowResult> {
+    await demoWait(140);
+    if (!input.table.trim()) throw { code: "dbQuery", detail: "Table name is required" };
+    return { rowsAffected: 1, lastInsertId: 254, elapsedMs: 9.8 };
+  }
+
+  async function toolDbDeleteRow(input: DbDeleteRowInput): Promise<DbUpdateRowResult> {
+    await demoWait(140);
+    if (!input.primaryKeys.length) {
+      throw { code: "dbNoPrimaryKey", detail: "This table has no primary key" };
+    }
+    return { rowsAffected: 1, elapsedMs: 8.2 };
+  }
+
+  async function toolDbCreateDatabase(input: DbCreateDatabaseInput): Promise<void> {
+    await demoWait(180);
+    const name = input.name.trim();
+    if (!name) throw { code: "dbEmptyName", detail: "Database name is required" };
+    if (demoDbExtraDatabases.includes(name)) {
+      throw { code: "dbCreateDatabase", detail: `Database '${name}' already exists` };
+    }
+    demoDbExtraDatabases.push(name);
   }
 
   async function toolDbCompareStructure(input: DbCompareInput): Promise<DbStructureCompareResult> {
@@ -3850,6 +3952,10 @@ connected
     return demoAiConfigView();
   }
 
+  async function aiInventorySync(_inventory: AiInventory): Promise<void> {
+    return;
+  }
+
   async function aiMcpHttpStatus(): Promise<AiMcpHttpStatus> {
     if (!demoAiConfig.mcpHttpEnabled) {
       return { running: false, port: null, urls: [], error: null };
@@ -4150,6 +4256,8 @@ connected
     writeSlaveValue,
     saveTextFile,
     openTextFile,
+    readFileBase64,
+    writeFileBase64,
     setPolling,
     readOnce,
     setDefinitionEnabled,
@@ -4199,6 +4307,8 @@ connected
     toolSshSftpMkdir,
     toolSshSftpRemove,
     toolSshSftpRename,
+    toolSshSftpReadFile,
+    toolSshSftpWriteFile,
     toolSshUpload,
     toolSshDownload,
     toolSshSetCwdTracking,
@@ -4214,6 +4324,9 @@ connected
     toolDbTableData,
     toolDbTableMeta,
     toolDbUpdateRow,
+    toolDbInsertRow,
+    toolDbDeleteRow,
+    toolDbCreateDatabase,
     toolDbCompareStructure,
     toolDbCompareData,
     toolDbExportSql,
@@ -4254,6 +4367,7 @@ connected
     automationRunsList,
     aiConfigGet,
     aiConfigSave,
+    aiInventorySync,
     aiMcpHttpStatus,
     aiTestConnection,
     aiChatSend,

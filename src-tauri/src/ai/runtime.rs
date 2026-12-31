@@ -19,7 +19,7 @@ use crate::tools::{
     DatabaseManager, FileServerManager, MqttManager, SshSessionManager, ToolsManager,
 };
 
-use super::model::{AiDbProfileRef, AiUiContext};
+use super::model::{AiDbProfileRef, AiInventory, AiUiContext};
 use super::store::AiStore;
 
 const APP_IDENTIFIER: &str = "com.zoneben.modbus-tool";
@@ -143,6 +143,51 @@ pub fn load_secret(runtime: &AiRuntime, key: &str) -> Option<String> {
         .ok()
         .flatten()
         .filter(|value| !value.is_empty())
+}
+
+// ---------------------------------------------------------------------------
+// UI profile inventory sync
+
+const INVENTORY_FILE: &str = "ai-inventory.json";
+
+/// Persist the SSH/database profile snapshot sent by the frontend so the
+/// built-in assistant, HTTP MCP server and stdio `--mcp` process all see the
+/// terminals configured in the SSH console and the database page.
+pub fn save_inventory(runtime: &AiRuntime, inventory: &AiInventory) -> Result<(), String> {
+    std::fs::create_dir_all(&runtime.app_data_dir)
+        .map_err(|error| format!("创建数据目录失败: {error}"))?;
+    let path = runtime.app_data_dir.join(INVENTORY_FILE);
+    let payload = serde_json::to_vec_pretty(inventory)
+        .map_err(|error| format!("序列化配置快照失败: {error}"))?;
+    let temp = path.with_extension("json.tmp");
+    std::fs::write(&temp, payload).map_err(|error| format!("写入配置快照失败: {error}"))?;
+    std::fs::rename(&temp, &path).map_err(|error| format!("保存配置快照失败: {error}"))
+}
+
+pub fn load_saved_inventory(runtime: &AiRuntime) -> AiInventory {
+    std::fs::read(runtime.app_data_dir.join(INVENTORY_FILE))
+        .ok()
+        .and_then(|bytes| serde_json::from_slice::<AiInventory>(&bytes).ok())
+        .unwrap_or_default()
+}
+
+/// Merge the request inventory with the persisted snapshot. Profiles from the
+/// request win by id; persisted entries fill in terminals added after the
+/// request context was captured (or for MCP callers without any context).
+pub fn merge_inventory(runtime: &AiRuntime, inventory: &AiUiContext) -> AiUiContext {
+    let saved = load_saved_inventory(runtime);
+    let mut merged = inventory.clone();
+    for profile in saved.ssh_profiles {
+        if !merged.ssh_profiles.iter().any(|item| item.id == profile.id) {
+            merged.ssh_profiles.push(profile);
+        }
+    }
+    for profile in saved.db_profiles {
+        if !merged.db_profiles.iter().any(|item| item.id == profile.id) {
+            merged.db_profiles.push(profile);
+        }
+    }
+    merged
 }
 
 fn load_first_secret(runtime: &AiRuntime, keys: &[String]) -> Option<String> {
@@ -594,6 +639,7 @@ pub fn error_message(error: ToolErrorDto) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::ai::model::AiSshProfileRef;
 
     fn candidate(name: &str, host: &str, project: Option<&str>) -> SshCandidate {
         SshCandidate {
@@ -656,5 +702,76 @@ mod tests {
         let picked = resolve_db_profile("业务库", &profiles).expect("match");
         assert_eq!(picked.id, "db-1");
         assert!(resolve_db_profile("未知库", &profiles).is_err());
+    }
+
+    fn test_runtime(dir: &std::path::Path) -> AiRuntime {
+        let bus = crate::event::event_bus();
+        let store = AiStore::open(&dir.join("ai")).map(Arc::new).expect("store");
+        let automation = Arc::new(
+            crate::automation::AutomationManager::new(dir, bus.clone()).expect("automation"),
+        );
+        AiRuntime {
+            sessions: Arc::new(SessionManager::new(bus.clone())),
+            scans: Arc::new(ScanManager::new(bus.clone())),
+            network: Arc::new(NetworkManager::new(bus.clone())),
+            tools: Arc::new(ToolsManager::new(bus.clone())),
+            fileserver: Arc::new(FileServerManager::new()),
+            mqtt: Arc::new(MqttManager::new(bus.clone())),
+            ssh: Arc::new(SshSessionManager::new(bus.clone())),
+            database: Arc::new(DatabaseManager::new()),
+            automation,
+            bus,
+            app_data_dir: dir.to_path_buf(),
+            store,
+        }
+    }
+
+    #[test]
+    fn merges_saved_ui_inventory_into_context() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let runtime = test_runtime(dir.path());
+        let saved = AiInventory {
+            ssh_profiles: vec![AiSshProfileRef {
+                id: "ssh-1".to_owned(),
+                name: "展厅主机".to_owned(),
+                host: "10.0.0.10".to_owned(),
+                port: 22,
+                username: "root".to_owned(),
+                auth: "password".to_owned(),
+                key_path: String::new(),
+                code: "888888".to_owned(),
+                has_saved_password: true,
+            }],
+            db_profiles: vec![AiDbProfileRef {
+                id: "db-1".to_owned(),
+                name: "业务库".to_owned(),
+                engine: "mysql".to_owned(),
+                ..Default::default()
+            }],
+        };
+        save_inventory(&runtime, &saved).expect("save inventory");
+
+        let merged = merge_inventory(&runtime, &AiUiContext::default());
+        assert_eq!(merged.ssh_profiles.len(), 1);
+        assert_eq!(merged.ssh_profiles[0].name, "展厅主机");
+        assert_eq!(merged.db_profiles.len(), 1);
+        let targets = describe_ssh_targets(&runtime, &merged);
+        assert_eq!(targets.len(), 1);
+        assert_eq!(targets[0]["host"], "10.0.0.10");
+        let db_targets = describe_db_targets(&runtime, &merged);
+        assert_eq!(db_targets[0]["name"], "业务库");
+
+        // Request context wins by id, saved entries fill in the rest.
+        let request = AiUiContext {
+            ssh_profiles: vec![AiSshProfileRef {
+                name: "重命名主机".to_owned(),
+                ..saved.ssh_profiles[0].clone()
+            }],
+            ..Default::default()
+        };
+        let merged = merge_inventory(&runtime, &request);
+        assert_eq!(merged.ssh_profiles.len(), 1);
+        assert_eq!(merged.ssh_profiles[0].name, "重命名主机");
+        assert_eq!(merged.db_profiles.len(), 1);
     }
 }

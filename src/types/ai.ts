@@ -131,6 +131,11 @@ export interface AiUiContext {
   locale: string | null;
 }
 
+export interface AiInventory {
+  sshProfiles: AiSshProfileRef[];
+  dbProfiles: AiDbProfileRef[];
+}
+
 export interface AiChatRequest {
   conversationId: string | null;
   message: string;

@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
   buildAiContext,
+  buildAiInventory,
   normalizeAiConfig,
   profileSecretKey,
   type AiContextSources,
@@ -91,6 +92,22 @@ describe("buildAiContext", () => {
     expect(context.recentFrames).toHaveLength(30);
     expect(context.recentFrames[0].summary).toBe("frame-10");
     expect(context.recentFrames.at(-1)?.summary).toBe("frame-39");
+  });
+
+  it("builds a sanitized SSH/DB inventory for backend sync", () => {
+    const input = sources();
+    const inventory = buildAiInventory(input);
+    expect(inventory.sshProfiles).toHaveLength(1);
+    expect(inventory.sshProfiles[0]).toMatchObject({
+      id: "ssh-1",
+      name: "展厅主机",
+      code: "888888",
+      hasSavedPassword: true,
+    });
+    expect(inventory.dbProfiles[0]).toMatchObject({ id: "db-1", name: "业务库" });
+    const serialized = JSON.stringify(inventory);
+    expect(serialized).not.toContain("super-secret-password");
+    expect(serialized).not.toContain("db-secret-password");
   });
 });
 

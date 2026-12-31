@@ -6,6 +6,7 @@ import type {
   AiCompactResult,
   AiConfig,
   AiConfigView,
+  AiInventory,
   AiMcpHttpStatus,
   AiConversationDetail,
   AiConversationSummary,
@@ -67,13 +68,17 @@ import type {
   DbCompareInput,
   DbConnectInput,
   DbConnectionState,
+  DbCreateDatabaseInput,
   DbDataCompareInput,
   DbDataCompareResult,
   DbDatabase,
+  DbDeleteRowInput,
   DbExportInput,
   DbExportResult,
   DbImportInput,
   DbImportResult,
+  DbInsertRowInput,
+  DbInsertRowResult,
   DbQueryInput,
   DbQueryResult,
   DbStructureCompareResult,
@@ -118,6 +123,7 @@ import type {
   SpeedTestResult,
   SshConnectInput,
   SshDownloadInput,
+  SshFileContent,
   SshInput,
   SshListResult,
   SshReadResult,
@@ -127,6 +133,10 @@ import type {
   SshSessionState,
   SshTransferEvent,
   SshTransferInput,
+  SshWriteFileInput,
+  SshWriteFileResult,
+  LocalFileContent,
+  LocalFileWriteResult,
   SslCertInput,
   SslCertResult,
   TelnetResult,
@@ -262,6 +272,8 @@ export interface IpcApi {
   pickFile(filters?: ToolFileFilter[]): Promise<string | null>;
   pickDirectory(): Promise<string | null>;
   readTextFile(path: string): Promise<string>;
+  readFileBase64(path: string): Promise<LocalFileContent>;
+  writeFileBase64(path: string, data: string): Promise<LocalFileWriteResult>;
   saveBase64File(path: string, data: string): Promise<void>;
   toolPingStart(input: PingInput): Promise<string>;
   toolLatencyStart(input: ContinuousPingInput): Promise<string>;
@@ -289,6 +301,8 @@ export interface IpcApi {
   toolSshSftpMkdir(sessionId: string, path: string): Promise<void>;
   toolSshSftpRemove(sessionId: string, path: string, isDir: boolean): Promise<void>;
   toolSshSftpRename(sessionId: string, from: string, to: string): Promise<void>;
+  toolSshSftpReadFile(sessionId: string, path: string): Promise<SshFileContent>;
+  toolSshSftpWriteFile(input: SshWriteFileInput): Promise<SshWriteFileResult>;
   toolSshUpload(input: SshTransferInput): Promise<void>;
   toolSshDownload(input: SshDownloadInput): Promise<void>;
   toolSshSetCwdTracking(sessionId: string, enabled: boolean): Promise<void>;
@@ -308,6 +322,9 @@ export interface IpcApi {
     table: string,
   ): Promise<DbTableMeta>;
   toolDbUpdateRow(input: DbUpdateRowInput): Promise<DbUpdateRowResult>;
+  toolDbInsertRow(input: DbInsertRowInput): Promise<DbInsertRowResult>;
+  toolDbDeleteRow(input: DbDeleteRowInput): Promise<DbUpdateRowResult>;
+  toolDbCreateDatabase(input: DbCreateDatabaseInput): Promise<void>;
   toolDbCompareStructure(input: DbCompareInput): Promise<DbStructureCompareResult>;
   toolDbCompareData(input: DbDataCompareInput): Promise<DbDataCompareResult>;
   toolDbExportSql(input: DbExportInput): Promise<DbExportResult>;
@@ -370,6 +387,7 @@ export interface IpcApi {
   automationRunsList(): Promise<RunInfo[]>;
   aiConfigGet(): Promise<AiConfigView>;
   aiConfigSave(config: AiConfig): Promise<AiConfigView>;
+  aiInventorySync(inventory: AiInventory): Promise<void>;
   aiMcpHttpStatus(): Promise<AiMcpHttpStatus>;
   aiTestConnection(provider?: AiProviderConfig | null, profileId?: string | null): Promise<string>;
   aiChatSend(request: AiChatRequest): Promise<AiChatStart>;

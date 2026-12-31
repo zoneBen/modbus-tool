@@ -28,7 +28,8 @@ use crate::tools::secrets;
 use model::{
     AiAttachment, AiAuditInsert, AiAuditRecord, AiChatRequest, AiChatStart, AiCompactResult,
     AiConfig, AiConfigView, AiConversationDetail, AiConversationSummary, AiDiagnosticRecord,
-    AiProviderConfig, AiReportDetail, AiReportSummary, AiUiContext, AutonomyMode, SECRET_API_KEY,
+    AiInventory, AiProviderConfig, AiReportDetail, AiReportSummary, AiUiContext, AutonomyMode,
+    SECRET_API_KEY,
 };
 use runtime::{AiCancel, AiRuntime, ToolCallCtx};
 use store::AiStore;
@@ -540,7 +541,7 @@ pub async fn mcp_call_tool(
         );
     }
     let cancel = AiCancel::new();
-    let inventory = AiUiContext::default();
+    let inventory = runtime::merge_inventory(runtime, &AiUiContext::default());
     let ctx = ToolCallCtx {
         inventory: &inventory,
         allow_raw_credentials: true,
@@ -628,6 +629,17 @@ pub async fn ai_test_connection(
         .test_connection(provider, profile_id)
         .await
         .map_err(ai_error)
+}
+
+/// Persist the sanitized SSH/database profile snapshot from the UI so AI tools
+/// (built-in assistant, HTTP MCP and stdio `--mcp`) can resolve terminals and
+/// connections created in the UI.
+#[tauri::command]
+pub fn ai_inventory_sync(
+    manager: State<'_, Arc<AiManager>>,
+    inventory: AiInventory,
+) -> ToolResult<()> {
+    runtime::save_inventory(&manager.runtime, &inventory).map_err(ai_error)
 }
 
 #[tauri::command]

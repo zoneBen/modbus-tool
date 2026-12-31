@@ -222,7 +222,8 @@ async fn execute(
         }
     }
     let mut messages: Vec<ChatMessage> = active_messages.iter().map(stored_to_chat).collect();
-    let system = build_system_prompt(runtime, &args.inventory, &args.config).await;
+    let inventory = super::runtime::merge_inventory(runtime, &args.inventory);
+    let system = build_system_prompt(runtime, &inventory, &args.config).await;
     messages.insert(0, ChatMessage::system(system));
     // After compaction the active tail may start with an assistant/tool message;
     // insert a brief user turn so strict providers still start with a user message.
@@ -524,7 +525,7 @@ async fn execute(
                 Err(error)
             } else if let Some(definition) = &def {
                 let ctx = ToolCallCtx {
-                    inventory: &args.inventory,
+                    inventory: &inventory,
                     allow_raw_credentials: false,
                     cancel: &args.cancel,
                     conversation_id: &args.conversation_id,

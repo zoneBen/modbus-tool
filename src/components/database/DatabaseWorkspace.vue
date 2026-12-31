@@ -3,6 +3,7 @@ import {
   ChevronDown,
   ChevronRight,
   Database,
+  DatabaseZap,
   Eye,
   FileCode2,
   FilePlus2,
@@ -22,6 +23,7 @@ import { useI18n } from "vue-i18n";
 import { toast } from "vue-sonner";
 import DatabaseCompareDialog from "@/components/database/DatabaseCompareDialog.vue";
 import DatabaseConnectionDialog from "@/components/database/DatabaseConnectionDialog.vue";
+import DatabaseCreateDialog from "@/components/database/DatabaseCreateDialog.vue";
 import DatabaseExportDialog from "@/components/database/DatabaseExportDialog.vue";
 import DatabaseQueryTab from "@/components/database/DatabaseQueryTab.vue";
 import DatabaseTableTab from "@/components/database/DatabaseTableTab.vue";
@@ -36,6 +38,8 @@ const db = useDatabaseStore();
 const dialogOpen = ref(false);
 const exportOpen = ref(false);
 const compareOpen = ref(false);
+const createOpen = ref(false);
+const profileMenu = ref<{ x: number; y: number; profileId: string } | null>(null);
 const editProfileId = ref<string | null>(null);
 const busyId = ref<string | null>(null);
 const databases = ref<DbDatabase[]>([]);
@@ -315,6 +319,54 @@ function openCompare(): void {
   compareOpen.value = true;
 }
 
+function openCreateDatabase(): void {
+  profileMenu.value = null;
+  if (!connected.value) {
+    toast.info(t("database.connectFirst"));
+    return;
+  }
+  if (active.value?.engine !== "mysql") {
+    toast.info(t("database.sqliteCreateUnsupported"));
+    return;
+  }
+  createOpen.value = true;
+}
+
+async function onDatabaseCreated(name: string): Promise<void> {
+  await loadTree();
+  const next = new Set(expanded.value);
+  next.add(name);
+  expanded.value = next;
+  currentDatabase.value = name;
+  if (!tablesByDb[name]) await loadTables(name);
+}
+
+function openProfileMenu(event: MouseEvent, profileId: string): void {
+  const x = Math.min(event.clientX, Math.max(8, window.innerWidth - 190));
+  const y = Math.min(event.clientY, Math.max(8, window.innerHeight - 120));
+  profileMenu.value = { x, y, profileId };
+}
+
+function profileCanCreate(profileId: string): boolean {
+  const profile = db.getProfile(profileId);
+  return (
+    Boolean(profile) &&
+    profileId === active.value?.id &&
+    profile?.engine === "mysql" &&
+    connected.value
+  );
+}
+
+function createFromProfileMenu(): void {
+  const profileId = profileMenu.value?.profileId;
+  if (profileId && !profileCanCreate(profileId)) {
+    profileMenu.value = null;
+    openCreateDatabase();
+    return;
+  }
+  openCreateDatabase();
+}
+
 onMounted(async () => {
   await db.init();
   if (!db.activeId && db.profiles.length) db.activeId = db.profiles[0].id;
@@ -373,6 +425,7 @@ onMounted(async () => {
               : 'border-transparent hover:border-hairline hover:bg-overlay-1'
           "
           @click="db.activeId = profile.id"
+          @contextmenu.prevent="openProfileMenu($event, profile.id)"
         >
           <div class="flex items-center gap-1.5">
             <span
@@ -468,8 +521,23 @@ onMounted(async () => {
         </span>
         <Button
           variant="ghost"
+          size="sm"
+          class="ml-auto h-6 gap-1 px-1.5 text-[9.5px] text-muted-foreground"
+          :disabled="!connected || active?.engine !== 'mysql'"
+          :title="
+            active?.engine === 'mysql'
+              ? t('database.createDatabase')
+              : t('database.sqliteCreateUnsupported')
+          "
+          @click="openCreateDatabase"
+        >
+          <DatabaseZap class="size-3" />
+          {{ t("database.createDatabase") }}
+        </Button>
+        <Button
+          variant="ghost"
           size="icon-xs"
-          class="ml-auto size-6 text-muted-foreground"
+          class="size-6 text-muted-foreground"
           :disabled="!connected || treeLoading"
           :title="t('database.refresh')"
           @click="loadTree"
@@ -686,5 +754,31 @@ onMounted(async () => {
       :database="currentDatabase"
     />
     <DatabaseCompareDialog v-model:open="compareOpen" />
+    <DatabaseCreateDialog
+      v-model:open="createOpen"
+      :session-id="activeSessionId ?? ''"
+      @created="onDatabaseCreated"
+    />
+
+    <template v-if="profileMenu">
+      <div
+        class="fixed inset-0 z-40"
+        @click="profileMenu = null"
+        @contextmenu.prevent="profileMenu = null"
+      />
+      <div
+        class="fixed z-50 w-[176px] overflow-hidden rounded-lg border border-hairline-strong bg-[color:var(--glass-strong)] py-1 text-[11px] shadow-2xl shadow-black/40 backdrop-blur-xl"
+        :style="{ left: `${profileMenu.x}px`, top: `${profileMenu.y}px` }"
+      >
+        <button
+          type="button"
+          class="block w-full px-3 py-1.5 text-left text-[11px] text-foreground hover:bg-overlay-1 disabled:cursor-not-allowed disabled:opacity-40"
+          :disabled="!profileCanCreate(profileMenu.profileId)"
+          @click="createFromProfileMenu"
+        >
+          {{ t("database.createDatabaseMenu") }}
+        </button>
+      </div>
+    </template>
   </div>
 </template>

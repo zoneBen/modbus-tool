@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, ref } from "vue";
+import { computed, onBeforeUnmount, ref, watch } from "vue";
 import { useI18n } from "vue-i18n";
 import { toast } from "vue-sonner";
 import AboutOverlay from "@/components/about/AboutOverlay.vue";
@@ -41,15 +41,18 @@ import NewSessionDialog from "@/components/session/NewSessionDialog.vue";
 import AiWorkspace from "@/components/ai/AiWorkspace.vue";
 import SettingsPage from "@/components/settings/SettingsPage.vue";
 import { useRealtimeEvents } from "@/composables/useRealtimeEvents";
+import { buildAiInventory } from "@/lib/ai-context";
 import { buildAppConfig, parseAppConfig } from "@/lib/app-config";
 import type { AppConfigFile } from "@/lib/app-config";
 import { clamp } from "@/lib/format";
 import { ipc } from "@/lib/ipc";
 import { useAlertsStore } from "@/stores/alerts";
+import { useDatabaseStore } from "@/stores/database";
 import { useMqttStore } from "@/stores/mqtt";
 import { useNetworkStore } from "@/stores/network";
 import { useSessionsStore } from "@/stores/sessions";
 import { useSettingsStore } from "@/stores/settings";
+import { useSshStore } from "@/stores/ssh";
 import { useToolboxStore } from "@/stores/toolbox";
 import type { WriteTarget } from "@/types/ui";
 
@@ -61,7 +64,37 @@ const network = useNetworkStore();
 const alerts = useAlertsStore();
 const toolbox = useToolboxStore();
 const mqtt = useMqttStore();
+const ssh = useSshStore();
+const database = useDatabaseStore();
 const { t } = useI18n();
+
+// Keep the backend AI/database/SSH inventory in sync with the terminals and
+// connections configured in the UI so AI tools (and MCP clients) can resolve
+// them by name even without a chat context attached.
+let inventoryTimer: ReturnType<typeof setTimeout> | null = null;
+function syncAiInventory(): void {
+  const inventory = buildAiInventory({
+    sshProfiles: ssh.profiles,
+    sshSecrets: {
+      passwords: { ...ssh.passwords },
+      passphrases: { ...ssh.passphrases },
+    },
+    dbProfiles: database.profiles,
+    dbPasswords: { ...database.passwords },
+  });
+  void ipc.aiInventorySync(inventory).catch(() => undefined);
+}
+watch(
+  [() => ssh.profiles, () => database.profiles, () => ssh.passwords, () => database.passwords],
+  () => {
+    if (inventoryTimer) clearTimeout(inventoryTimer);
+    inventoryTimer = setTimeout(syncAiInventory, 150);
+  },
+  { deep: true, immediate: true },
+);
+onBeforeUnmount(() => {
+  if (inventoryTimer) clearTimeout(inventoryTimer);
+});
 const initialParams = new URLSearchParams(window.location.search);
 const initialDialog = initialParams.get("dialog");
 const initialPageParam = initialParams.get("page");

@@ -43,6 +43,63 @@ pub fn save_base64_file(path: String, data: String) -> Result<(), String> {
     std::fs::write(&path, bytes).map_err(|error| format!("写入文件失败：{error}"))
 }
 
+const MAX_EDITABLE_LOCAL_FILE: u64 = 8 * 1024 * 1024;
+
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct LocalFileContentDto {
+    pub path: String,
+    pub size: u64,
+    pub modified_ms: u64,
+    /// Base64-encoded raw bytes so the editor can decode any text encoding.
+    pub data: String,
+}
+
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct LocalFileWriteResultDto {
+    pub path: String,
+    pub bytes: u64,
+}
+
+#[tauri::command]
+pub fn read_file_base64(path: String) -> Result<LocalFileContentDto, String> {
+    use base64::Engine;
+    let metadata = std::fs::metadata(&path).map_err(|error| format!("读取文件失败：{error}"))?;
+    if metadata.len() > MAX_EDITABLE_LOCAL_FILE {
+        return Err("文件过大：文本编辑器最多支持 8 MB 的文件".to_owned());
+    }
+    let bytes = std::fs::read(&path).map_err(|error| format!("读取文件失败：{error}"))?;
+    let modified_ms = metadata
+        .modified()
+        .ok()
+        .and_then(|time| time.duration_since(std::time::UNIX_EPOCH).ok())
+        .map(|duration| duration.as_millis() as u64)
+        .unwrap_or(0);
+    Ok(LocalFileContentDto {
+        path,
+        size: bytes.len() as u64,
+        modified_ms,
+        data: base64::engine::general_purpose::STANDARD.encode(&bytes),
+    })
+}
+
+#[tauri::command]
+pub fn write_file_base64(path: String, data: String) -> Result<LocalFileWriteResultDto, String> {
+    use base64::Engine;
+    let bytes = base64::engine::general_purpose::STANDARD
+        .decode(data.trim())
+        .map_err(|error| format!("解码文件内容失败：{error}"))?;
+    if bytes.len() as u64 > MAX_EDITABLE_LOCAL_FILE {
+        return Err("文件过大：文本编辑器最多支持 8 MB 的文件".to_owned());
+    }
+    std::fs::write(&path, &bytes).map_err(|error| format!("写入文件失败：{error}"))?;
+    Ok(LocalFileWriteResultDto {
+        path,
+        bytes: bytes.len() as u64,
+    })
+}
+
 #[tauri::command]
 pub fn app_info() -> AppInfo {
     AppInfo {

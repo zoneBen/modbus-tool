@@ -12,18 +12,19 @@ use super::http_client;
 use super::md_pdf::{MdPdfInput, MdPdfResultDto};
 use super::model::{
     ArpCapabilitiesDto, ArpScanInput, ArpScanResultDto, ContinuousPingInput, DbCompareInput,
-    DbConnectInput, DbConnectionStateDto, DbDataCompareInput, DbDataCompareResultDto,
-    DbDatabaseDto, DbExportInput, DbExportResultDto, DbImportInput, DbImportResultDto,
-    DbQueryInput, DbQueryResultDto, DbStructureCompareResultDto, DbTableDataInput, DbTableDto,
-    DbTableMetaDto, DbUpdateRowInput, DbUpdateRowResultDto, DiscoveryInput, DiscoveryResultDto,
-    DnsQueryInput, DnsResultDto, FileServerStartInput, FileServerStatusDto, FsListInput,
-    FsListResultDto, HashInput, HttpRequestInput, HttpResponseDto, McpCallInput, MqttBrokerInput,
-    MqttPublishInput, MqttSubscribeInput, PingInput, PortListInput, PortListResultDto, PublicIpDto,
-    RenameInput, RenameResultDto, SearchInput, SnmpInput, SnmpResultDto, SpeedTestInput,
-    SpeedTestResultDto, SshConnectInput, SshDownloadInput, SshInput, SshListResultDto,
-    SshReadResultDto, SshResultDto, SshSessionStateDto, SshTransferInput, SslCertInput,
-    SslCertResultDto, TelnetResultDto, TelnetTestInput, TextConvertInput, TextConvertResultDto,
-    ToolErrorDto, ToolResult, TracerouteInput,
+    DbConnectInput, DbConnectionStateDto, DbCreateDatabaseInput, DbDataCompareInput,
+    DbDataCompareResultDto, DbDatabaseDto, DbDeleteRowInput, DbExportInput, DbExportResultDto,
+    DbImportInput, DbImportResultDto, DbInsertRowInput, DbInsertRowResultDto, DbQueryInput,
+    DbQueryResultDto, DbStructureCompareResultDto, DbTableDataInput, DbTableDto, DbTableMetaDto,
+    DbUpdateRowInput, DbUpdateRowResultDto, DiscoveryInput, DiscoveryResultDto, DnsQueryInput,
+    DnsResultDto, FileServerStartInput, FileServerStatusDto, FsListInput, FsListResultDto,
+    HashInput, HttpRequestInput, HttpResponseDto, McpCallInput, MqttBrokerInput, MqttPublishInput,
+    MqttSubscribeInput, PingInput, PortListInput, PortListResultDto, PublicIpDto, RenameInput,
+    RenameResultDto, SearchInput, SnmpInput, SnmpResultDto, SpeedTestInput, SpeedTestResultDto,
+    SshConnectInput, SshDownloadInput, SshFileContentDto, SshInput, SshListResultDto,
+    SshReadResultDto, SshResultDto, SshSessionStateDto, SshTransferInput, SshWriteFileInput,
+    SshWriteFileResultDto, SslCertInput, SslCertResultDto, TelnetResultDto, TelnetTestInput,
+    TextConvertInput, TextConvertResultDto, ToolErrorDto, ToolResult, TracerouteInput,
 };
 use super::screenshot::{self, ScreenshotCaptureDto};
 use super::telnet;
@@ -281,6 +282,23 @@ pub async fn tool_ssh_sftp_rename(
 }
 
 #[tauri::command]
+pub async fn tool_ssh_sftp_read_file(
+    state: State<'_, AppState>,
+    session_id: String,
+    path: String,
+) -> ToolResult<SshFileContentDto> {
+    state.ssh.sftp_read_file(&session_id, &path).await
+}
+
+#[tauri::command]
+pub async fn tool_ssh_sftp_write_file(
+    state: State<'_, AppState>,
+    input: SshWriteFileInput,
+) -> ToolResult<SshWriteFileResultDto> {
+    state.ssh.sftp_write_file(input).await
+}
+
+#[tauri::command]
 pub async fn tool_ssh_upload(
     state: State<'_, AppState>,
     input: SshTransferInput,
@@ -413,6 +431,30 @@ pub async fn tool_db_update_row(
     input: DbUpdateRowInput,
 ) -> ToolResult<DbUpdateRowResultDto> {
     state.database.update_row(input).await
+}
+
+#[tauri::command]
+pub async fn tool_db_insert_row(
+    state: State<'_, AppState>,
+    input: DbInsertRowInput,
+) -> ToolResult<DbInsertRowResultDto> {
+    state.database.insert_row(input).await
+}
+
+#[tauri::command]
+pub async fn tool_db_delete_row(
+    state: State<'_, AppState>,
+    input: DbDeleteRowInput,
+) -> ToolResult<DbUpdateRowResultDto> {
+    state.database.delete_row(input).await
+}
+
+#[tauri::command]
+pub async fn tool_db_create_database(
+    state: State<'_, AppState>,
+    input: DbCreateDatabaseInput,
+) -> ToolResult<()> {
+    state.database.create_database(input).await
 }
 
 #[tauri::command]

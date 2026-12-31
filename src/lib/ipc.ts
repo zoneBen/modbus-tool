@@ -24,13 +24,17 @@ import type {
   DbCompareInput,
   DbConnectInput,
   DbConnectionState,
+  DbCreateDatabaseInput,
   DbDataCompareInput,
   DbDataCompareResult,
   DbDatabase,
+  DbDeleteRowInput,
   DbExportInput,
   DbExportResult,
   DbImportInput,
   DbImportResult,
+  DbInsertRowInput,
+  DbInsertRowResult,
   DbQueryInput,
   DbQueryResult,
   DbStructureCompareResult,
@@ -73,12 +77,17 @@ import type {
   SpeedTestResult,
   SshConnectInput,
   SshDownloadInput,
+  SshFileContent,
   SshInput,
   SshListResult,
   SshReadResult,
   SshResult,
   SshSessionState,
   SshTransferInput,
+  SshWriteFileInput,
+  SshWriteFileResult,
+  LocalFileContent,
+  LocalFileWriteResult,
   SslCertInput,
   SslCertResult,
   TelnetResult,
@@ -105,6 +114,7 @@ import type {
   AiCompactResult,
   AiConfig,
   AiConfigView,
+  AiInventory,
   AiMcpHttpStatus,
   AiConversationDetail,
   AiConversationSummary,
@@ -217,6 +227,9 @@ function createTauriBridge(): IpcApi {
       return typeof path === "string" ? path : null;
     },
     readTextFile: (path: string) => invoke<string>("read_text_file", { path }),
+    readFileBase64: (path: string) => invoke<LocalFileContent>("read_file_base64", { path }),
+    writeFileBase64: (path: string, data: string) =>
+      invoke<LocalFileWriteResult>("write_file_base64", { path, data }),
     saveBase64File: (path: string, data: string) =>
       invoke<void>("save_base64_file", { path, data }),
     toolPingStart: (input: PingInput) => invoke<string>("tool_ping_start", { input }),
@@ -258,6 +271,10 @@ function createTauriBridge(): IpcApi {
       invoke<void>("tool_ssh_sftp_remove", { sessionId, path, isDir }),
     toolSshSftpRename: (sessionId: string, from: string, to: string) =>
       invoke<void>("tool_ssh_sftp_rename", { sessionId, from, to }),
+    toolSshSftpReadFile: (sessionId: string, path: string) =>
+      invoke<SshFileContent>("tool_ssh_sftp_read_file", { sessionId, path }),
+    toolSshSftpWriteFile: (input: SshWriteFileInput) =>
+      invoke<SshWriteFileResult>("tool_ssh_sftp_write_file", { input }),
     toolSshUpload: (input: SshTransferInput) => invoke<void>("tool_ssh_upload", { input }),
     toolSshDownload: (input: SshDownloadInput) => invoke<void>("tool_ssh_download", { input }),
     toolSshSetCwdTracking: (sessionId: string, enabled: boolean) =>
@@ -282,6 +299,12 @@ function createTauriBridge(): IpcApi {
       invoke<DbTableMeta>("tool_db_table_meta", { sessionId, database: database || null, table }),
     toolDbUpdateRow: (input: DbUpdateRowInput) =>
       invoke<DbUpdateRowResult>("tool_db_update_row", { input }),
+    toolDbInsertRow: (input: DbInsertRowInput) =>
+      invoke<DbInsertRowResult>("tool_db_insert_row", { input }),
+    toolDbDeleteRow: (input: DbDeleteRowInput) =>
+      invoke<DbUpdateRowResult>("tool_db_delete_row", { input }),
+    toolDbCreateDatabase: (input: DbCreateDatabaseInput) =>
+      invoke<void>("tool_db_create_database", { input }),
     toolDbCompareStructure: (input: DbCompareInput) =>
       invoke<DbStructureCompareResult>("tool_db_compare_structure", { input }),
     toolDbCompareData: (input: DbDataCompareInput) =>
@@ -380,6 +403,7 @@ function createTauriBridge(): IpcApi {
     automationRunsList: () => invoke<RunInfo[]>("automation_runs_list"),
     aiConfigGet: () => invoke<AiConfigView>("ai_config_get"),
     aiConfigSave: (config: AiConfig) => invoke<AiConfigView>("ai_config_save", { config }),
+    aiInventorySync: (inventory: AiInventory) => invoke<void>("ai_inventory_sync", { inventory }),
     aiMcpHttpStatus: () => invoke<AiMcpHttpStatus>("ai_mcp_http_status"),
     aiTestConnection: (provider?: AiProviderConfig | null, profileId?: string | null) =>
       invoke<string>("ai_test_connection", {

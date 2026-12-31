@@ -4,13 +4,16 @@ import {
   ChevronRight,
   ChevronsLeft,
   ChevronsRight,
+  Plus,
   RefreshCw,
   Table2,
+  Trash2,
 } from "@lucide/vue";
 import { computed, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import { useI18n } from "vue-i18n";
 import { toast } from "vue-sonner";
 import DatabaseGrid from "@/components/database/DatabaseGrid.vue";
+import DatabaseInsertRowDialog from "@/components/database/DatabaseInsertRowDialog.vue";
 import FormSelect from "@/components/common/FormSelect.vue";
 import { Button } from "@/components/ui/button";
 import { copyText } from "@/lib/clipboard";
@@ -34,6 +37,8 @@ const result = ref<DbQueryResult | null>(null);
 const meta = ref<DbTableMeta | null>(null);
 const loading = ref(false);
 const error = ref<string | null>(null);
+const selectedRow = ref<number | null>(null);
+const insertOpen = ref(false);
 const menu = ref<{
   x: number;
   y: number;
@@ -85,6 +90,9 @@ async function load(): Promise<void> {
       limit: limit.value,
       offset: offset.value,
     });
+    if (selectedRow.value !== null && selectedRow.value >= result.value.rows.length) {
+      selectedRow.value = null;
+    }
   } catch (cause: unknown) {
     error.value = toolErrorText(t, cause);
     result.value = null;
@@ -184,6 +192,60 @@ async function setNull(rowIndex: number, columnIndex: number): Promise<void> {
   menu.value = null;
 }
 
+function openInsert(): void {
+  if (!meta.value) {
+    toast.info(t("database.noColumns"));
+    return;
+  }
+  insertOpen.value = true;
+}
+
+function insertFromMenu(): void {
+  menu.value = null;
+  openInsert();
+}
+
+async function onInserted(): Promise<void> {
+  selectedRow.value = null;
+  await load();
+}
+
+async function deleteRowAt(rowIndex: number): Promise<void> {
+  menu.value = null;
+  const row = rowAt(rowIndex);
+  if (!row) return;
+  if (!editable.value) {
+    toast.info(t("database.noPrimaryKey"));
+    return;
+  }
+  if (!window.confirm(t("database.deleteRowConfirm"))) return;
+  try {
+    const outcome = await ipc.toolDbDeleteRow({
+      sessionId: props.sessionId,
+      database: props.database,
+      table: props.table,
+      primaryKeys: primaryKeyValues(row),
+    });
+    toast.success(t("database.deleteRowSuccess", { count: outcome.rowsAffected }));
+    if (selectedRow.value === rowIndex) selectedRow.value = null;
+    await load();
+  } catch (cause: unknown) {
+    toast.error(toolErrorText(t, cause));
+  }
+}
+
+async function deleteSelected(): Promise<void> {
+  if (selectedRow.value === null) {
+    toast.info(t("database.selectRowFirst"));
+    return;
+  }
+  await deleteRowAt(selectedRow.value);
+}
+
+function selectRow(rowIndex: number): void {
+  selectedRow.value = rowIndex;
+}
+
 async function copySql(kind: "insert" | "update" | "delete" | "select" | "cell"): Promise<void> {
   const current = menu.value;
   const row = current ? rowAt(current.rowIndex) : null;
@@ -221,8 +283,9 @@ function onContextMenu(payload: {
   rowIndex: number;
   columnIndex: number;
 }): void {
+  selectedRow.value = payload.rowIndex;
   const x = Math.min(payload.event.clientX, window.innerWidth - 230);
-  const y = Math.min(payload.event.clientY, window.innerHeight - 250);
+  const y = Math.min(payload.event.clientY, window.innerHeight - 300);
   menu.value = {
     x,
     y,
@@ -288,6 +351,28 @@ onBeforeUnmount(() => {
         {{ t("database.readOnlyTable") }}
       </span>
       <Button
+        variant="outline"
+        size="sm"
+        class="h-6 gap-1 border-hairline-strong bg-transparent px-1.5 text-[10px]"
+        :disabled="!meta || loading"
+        :title="t('database.newRow')"
+        @click="openInsert"
+      >
+        <Plus class="size-2.5" />
+        {{ t("database.newRow") }}
+      </Button>
+      <Button
+        variant="ghost"
+        size="sm"
+        class="h-6 gap-1 px-1.5 text-[10px] text-muted-foreground"
+        :disabled="selectedRow === null || !editable || loading"
+        :title="primaryKeys.length ? t('database.deleteRow') : t('database.noPrimaryKey')"
+        @click="deleteSelected"
+      >
+        <Trash2 class="size-2.5" />
+        {{ t("database.deleteRow") }}
+      </Button>
+      <Button
         variant="ghost"
         size="icon-xs"
         class="size-7 text-muted-foreground"
@@ -313,8 +398,10 @@ onBeforeUnmount(() => {
       :editable="editable"
       :primary-keys="primaryKeys"
       :show-truncated="false"
+      :selected-row="selectedRow"
       @edit="commitEdit"
       @contextmenu="onContextMenu"
+      @select="selectRow"
     />
 
     <div
@@ -427,6 +514,32 @@ onBeforeUnmount(() => {
       >
         {{ t("database.context.setNull") }}
       </button>
+      <div class="my-1 h-px bg-hairline" />
+      <button
+        type="button"
+        class="block w-full px-3 py-1.5 text-left text-[11px] text-foreground hover:bg-overlay-1 disabled:cursor-not-allowed disabled:opacity-40"
+        :disabled="!meta"
+        @click="insertFromMenu"
+      >
+        {{ t("database.context.addRow") }}
+      </button>
+      <button
+        type="button"
+        class="block w-full px-3 py-1.5 text-left text-[11px] text-error hover:bg-overlay-1 disabled:cursor-not-allowed disabled:opacity-40"
+        :disabled="!editable"
+        @click="deleteRowAt(menu.rowIndex)"
+      >
+        {{ t("database.context.deleteRow") }}
+      </button>
     </div>
+
+    <DatabaseInsertRowDialog
+      v-model:open="insertOpen"
+      :session-id="sessionId"
+      :database="database"
+      :table="table"
+      :meta="meta"
+      @inserted="onInserted"
+    />
   </div>
 </template>

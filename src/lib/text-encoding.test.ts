@@ -1,8 +1,10 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   bytesToHex,
+  decodeBytesRaw,
   decodeBytesToText,
   decodeHexToText,
+  detectTextEncoding,
   encodeTextBytes,
   hexToBytes,
   isTextEncoding,
@@ -45,6 +47,20 @@ describe("text encoding helpers", () => {
     expect(hexToBytes("D6 D0 CE C4")).toEqual([0xd6, 0xd0, 0xce, 0xc4]);
     expect(bytesToHex([0x01, 0xab, 0xff])).toBe("01 AB FF");
     expect(decodeHexToText("D6D0CEC4", "gbk")).toBe("中文");
+  });
+
+  it("decodes raw bytes without sanitizing control characters", () => {
+    const bytes = Array.from(new TextEncoder().encode("a\r\n\tb"));
+    expect(decodeBytesRaw(bytes, "utf-8")).toBe("a\r\n\tb");
+    expect(decodeBytesRaw([0xd6, 0xd0, 0xce, 0xc4], "gbk")).toBe("中文");
+  });
+
+  it("detects UTF-8, BOM UTF-16 and GB18030 bytes", () => {
+    expect(detectTextEncoding(new TextEncoder().encode("hello 中文"))).toBe("utf-8");
+    expect(detectTextEncoding(new Uint8Array([0xef, 0xbb, 0xbf, 0x61]))).toBe("utf-8");
+    expect(detectTextEncoding(new Uint8Array([0xff, 0xfe, 0x61, 0x00]))).toBe("utf-16le");
+    expect(detectTextEncoding(new Uint8Array([0xfe, 0xff, 0x00, 0x61]))).toBe("utf-16be");
+    expect(detectTextEncoding(new Uint8Array([0xd6, 0xd0, 0xce, 0xc4]))).toBe("gb18030");
   });
 
   it("encodes UTF-8 locally without IPC", async () => {

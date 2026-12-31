@@ -16,11 +16,12 @@ use uuid::Uuid;
 
 use super::model::{
     DbCellChangeDto, DbCellDto, DbColumnDefDto, DbColumnMetaDto, DbCompareInput,
-    DbCompareSummaryDto, DbConnectInput, DbConnectionStateDto, DbDataCompareInput,
-    DbDataCompareResultDto, DbDataRowDiffDto, DbDatabaseDto, DbExportInput, DbExportResultDto,
-    DbImportInput, DbImportResultDto, DbQueryInput, DbQueryResultDto, DbStructureCompareResultDto,
+    DbCompareSummaryDto, DbConnectInput, DbConnectionStateDto, DbCreateDatabaseInput,
+    DbDataCompareInput, DbDataCompareResultDto, DbDataRowDiffDto, DbDatabaseDto, DbDeleteRowInput,
+    DbExportInput, DbExportResultDto, DbImportInput, DbImportResultDto, DbInsertRowInput,
+    DbInsertRowResultDto, DbQueryInput, DbQueryResultDto, DbStructureCompareResultDto,
     DbStructureTableDiffDto, DbTableDataInput, DbTableDto, DbTableMetaDto, DbUpdateRowInput,
-    DbUpdateRowResultDto, ToolErrorDto, ToolResult,
+    DbUpdateRowResultDto, DbUpdateValueInput, ToolErrorDto, ToolResult,
 };
 
 const MAX_CELL_TEXT: usize = 16 * 1024;
@@ -254,6 +255,45 @@ impl DatabaseManager {
             DbDriver::Sqlite(_) => Ok(vec![DbDatabaseDto {
                 name: "main".to_owned(),
             }]),
+        }
+    }
+
+    pub async fn create_database(&self, input: DbCreateDatabaseInput) -> ToolResult<()> {
+        let name = input.name.trim();
+        if name.is_empty() {
+            return Err(ToolErrorDto::new(
+                "dbEmptyName",
+                "Database name is required",
+            ));
+        }
+        if name.chars().count() > 64 {
+            return Err(ToolErrorDto::new(
+                "dbInvalidName",
+                "Database name is too long",
+            ));
+        }
+        let session = self.session(&input.session_id)?;
+        match &session.driver {
+            DbDriver::MySql(mysql) => {
+                let charset = sanitize_sql_keyword(input.charset.as_deref(), "charset")?;
+                let collation = sanitize_sql_keyword(input.collation.as_deref(), "collation")?;
+                let mut sql = format!("CREATE DATABASE {}", quote_mysql(name));
+                if let Some(charset) = charset {
+                    sql.push_str(&format!(" CHARACTER SET {charset}"));
+                }
+                if let Some(collation) = collation {
+                    sql.push_str(&format!(" COLLATE {collation}"));
+                }
+                let mut conn = mysql.conn.lock().await;
+                tokio::time::timeout(Duration::from_secs(30), conn.query_drop(sql))
+                    .await
+                    .map_err(|_| ToolErrorDto::new("dbTimeout", "Create database timed out"))?
+                    .map_err(|error| ToolErrorDto::new("dbCreateDatabase", error.to_string()))
+            }
+            DbDriver::Sqlite(_) => Err(ToolErrorDto::new(
+                "dbUnsupported",
+                "SQLite connections are database files; create a new SQLite connection instead",
+            )),
         }
     }
 
@@ -506,26 +546,7 @@ impl DatabaseManager {
                 ));
             }
         }
-        let mut primary_values = Vec::with_capacity(meta.primary_keys.len());
-        for key in &meta.primary_keys {
-            let value = input
-                .primary_keys
-                .iter()
-                .find(|value| value.column == *key)
-                .ok_or_else(|| {
-                    ToolErrorDto::new(
-                        "dbMissingPrimaryKey",
-                        format!("Missing primary key value for {key}"),
-                    )
-                })?;
-            if value.value.is_none() {
-                return Err(ToolErrorDto::new(
-                    "dbMissingPrimaryKey",
-                    "Primary key values cannot be NULL",
-                ));
-            }
-            primary_values.push(value);
-        }
+        let primary_values = collect_primary_values(&meta.primary_keys, &input.primary_keys)?;
 
         let session = self.session(&input.session_id)?;
         let started = Instant::now();
@@ -606,6 +627,185 @@ impl DatabaseManager {
                 })
                 .await
                 .map_err(|error| ToolErrorDto::new("dbUpdate", error.to_string()))??
+            }
+        };
+        Ok(DbUpdateRowResultDto {
+            rows_affected: affected,
+            elapsed_ms: elapsed(started),
+        })
+    }
+
+    pub async fn insert_row(&self, input: DbInsertRowInput) -> ToolResult<DbInsertRowResultDto> {
+        let meta = self
+            .table_meta(&input.session_id, input.database.clone(), &input.table)
+            .await?;
+        let known: BTreeSet<&str> = meta
+            .columns
+            .iter()
+            .map(|column| column.name.as_str())
+            .collect();
+        let mut seen: BTreeSet<&str> = BTreeSet::new();
+        for value in &input.values {
+            if !known.contains(value.column.as_str()) {
+                return Err(ToolErrorDto::new(
+                    "dbUnknownColumn",
+                    format!("Unknown column: {}", value.column),
+                ));
+            }
+            if !seen.insert(value.column.as_str()) {
+                return Err(ToolErrorDto::new(
+                    "dbDuplicateColumn",
+                    format!("Duplicate column: {}", value.column),
+                ));
+            }
+        }
+        let session = self.session(&input.session_id)?;
+        let started = Instant::now();
+        match &session.driver {
+            DbDriver::MySql(mysql) => {
+                let database = input
+                    .database
+                    .as_deref()
+                    .map(str::trim)
+                    .filter(|value| !value.is_empty())
+                    .ok_or_else(|| ToolErrorDto::new("dbDatabaseRequired", "Select a database"))?;
+                let table_ref = format!("{}.{}", quote_mysql(database), quote_mysql(&input.table));
+                let sql = if input.values.is_empty() {
+                    format!("INSERT INTO {table_ref} () VALUES ()")
+                } else {
+                    let columns = input
+                        .values
+                        .iter()
+                        .map(|value| quote_mysql(&value.column))
+                        .collect::<Vec<_>>()
+                        .join(", ");
+                    let marks = vec!["?"; input.values.len()].join(", ");
+                    format!("INSERT INTO {table_ref} ({columns}) VALUES ({marks})")
+                };
+                let params = Params::Positional(
+                    input
+                        .values
+                        .iter()
+                        .map(|value| mysql_value(value.value.as_deref()))
+                        .collect::<Vec<_>>(),
+                );
+                let mut conn = mysql.conn.lock().await;
+                use_database(&mut conn, database).await?;
+                tokio::time::timeout(Duration::from_secs(30), conn.exec_drop(sql, params))
+                    .await
+                    .map_err(|_| ToolErrorDto::new("dbTimeout", "Insert timed out"))?
+                    .map_err(|error| ToolErrorDto::new("dbInsert", error.to_string()))?;
+                let rows_affected = conn.affected_rows();
+                let last_insert_id = conn.last_insert_id();
+                Ok(DbInsertRowResultDto {
+                    rows_affected,
+                    last_insert_id,
+                    elapsed_ms: elapsed(started),
+                })
+            }
+            DbDriver::Sqlite(sqlite) => {
+                let conn = sqlite.conn.clone();
+                let table = quote_sqlite(&input.table);
+                let values_input: Vec<DbUpdateValueInput> = input.values.clone();
+                tokio::task::spawn_blocking(move || {
+                    let conn = conn.lock().unwrap_or_else(|poison| poison.into_inner());
+                    let sql = if values_input.is_empty() {
+                        format!("INSERT INTO {table} DEFAULT VALUES")
+                    } else {
+                        let columns = values_input
+                            .iter()
+                            .map(|value| quote_sqlite(&value.column))
+                            .collect::<Vec<_>>()
+                            .join(", ");
+                        let marks = vec!["?"; values_input.len()].join(", ");
+                        format!("INSERT INTO {table} ({columns}) VALUES ({marks})")
+                    };
+                    let values = values_input
+                        .iter()
+                        .map(|value| sqlite_value(value.value.as_deref()))
+                        .collect::<Vec<_>>();
+                    let affected = conn
+                        .execute(&sql, params_from_iter(values.iter()))
+                        .map_err(|error| ToolErrorDto::new("dbInsert", error.to_string()))?
+                        as u64;
+                    let last_insert_id = conn.last_insert_rowid();
+                    Ok::<DbInsertRowResultDto, ToolErrorDto>(DbInsertRowResultDto {
+                        rows_affected: affected,
+                        last_insert_id: (last_insert_id > 0).then_some(last_insert_id as u64),
+                        elapsed_ms: elapsed(started),
+                    })
+                })
+                .await
+                .map_err(|error| ToolErrorDto::new("dbInsert", error.to_string()))?
+            }
+        }
+    }
+
+    pub async fn delete_row(&self, input: DbDeleteRowInput) -> ToolResult<DbUpdateRowResultDto> {
+        let meta = self
+            .table_meta(&input.session_id, input.database.clone(), &input.table)
+            .await?;
+        if meta.primary_keys.is_empty() {
+            return Err(ToolErrorDto::new(
+                "dbNoPrimaryKey",
+                "This table has no primary key; deleting is disabled",
+            ));
+        }
+        let primary_values = collect_primary_values(&meta.primary_keys, &input.primary_keys)?;
+        let session = self.session(&input.session_id)?;
+        let started = Instant::now();
+        let affected = match &session.driver {
+            DbDriver::MySql(mysql) => {
+                let database = input
+                    .database
+                    .as_deref()
+                    .map(str::trim)
+                    .filter(|value| !value.is_empty())
+                    .ok_or_else(|| ToolErrorDto::new("dbDatabaseRequired", "Select a database"))?;
+                let table_ref = format!("{}.{}", quote_mysql(database), quote_mysql(&input.table));
+                let wheres = meta
+                    .primary_keys
+                    .iter()
+                    .map(|key| format!("{} = ?", quote_mysql(key)))
+                    .collect::<Vec<_>>()
+                    .join(" AND ");
+                let sql = format!("DELETE FROM {table_ref} WHERE {wheres}");
+                let params = Params::Positional(
+                    primary_values
+                        .iter()
+                        .map(|value| mysql_value(value.value.as_deref()))
+                        .collect::<Vec<_>>(),
+                );
+                let mut conn = mysql.conn.lock().await;
+                use_database(&mut conn, database).await?;
+                tokio::time::timeout(Duration::from_secs(30), conn.exec_drop(sql, params))
+                    .await
+                    .map_err(|_| ToolErrorDto::new("dbTimeout", "Delete timed out"))?
+                    .map_err(|error| ToolErrorDto::new("dbDelete", error.to_string()))?;
+                conn.affected_rows()
+            }
+            DbDriver::Sqlite(sqlite) => {
+                let conn = sqlite.conn.clone();
+                let table = quote_sqlite(&input.table);
+                let wheres = meta
+                    .primary_keys
+                    .iter()
+                    .map(|key| format!("{} = ?", quote_sqlite(key)))
+                    .collect::<Vec<_>>()
+                    .join(" AND ");
+                let sql = format!("DELETE FROM {table} WHERE {wheres}");
+                let values = primary_values
+                    .iter()
+                    .map(|value| sqlite_value(value.value.as_deref()))
+                    .collect::<Vec<_>>();
+                tokio::task::spawn_blocking(move || {
+                    let conn = conn.lock().unwrap_or_else(|poison| poison.into_inner());
+                    conn.execute(&sql, params_from_iter(values.iter()))
+                        .map(|value| value as u64)
+                        .map_err(|error| ToolErrorDto::new("dbDelete", error.to_string()))
+                })
+                .await
+                .map_err(|error| ToolErrorDto::new("dbDelete", error.to_string()))??
             }
         };
         Ok(DbUpdateRowResultDto {
@@ -1430,6 +1630,55 @@ fn quote_mysql(identifier: &str) -> String {
     format!("`{}`", identifier.replace('`', "``"))
 }
 
+fn quote_sqlite(identifier: &str) -> String {
+    format!("\"{}\"", identifier.replace('"', "\"\""))
+}
+
+/// Validates an optional SQL keyword such as a charset or collation name so it
+/// can be interpolated into DDL safely.
+fn sanitize_sql_keyword(value: Option<&str>, field: &str) -> ToolResult<Option<String>> {
+    let Some(trimmed) = value.map(str::trim).filter(|value| !value.is_empty()) else {
+        return Ok(None);
+    };
+    if trimmed
+        .chars()
+        .all(|character| character.is_ascii_alphanumeric() || character == '_')
+    {
+        Ok(Some(trimmed.to_owned()))
+    } else {
+        Err(ToolErrorDto::new(
+            "dbInvalidOption",
+            format!("Invalid {field}: {trimmed}"),
+        ))
+    }
+}
+
+fn collect_primary_values<'a>(
+    keys: &[String],
+    values: &'a [DbUpdateValueInput],
+) -> ToolResult<Vec<&'a DbUpdateValueInput>> {
+    let mut collected = Vec::with_capacity(keys.len());
+    for key in keys {
+        let value = values
+            .iter()
+            .find(|value| value.column == *key)
+            .ok_or_else(|| {
+                ToolErrorDto::new(
+                    "dbMissingPrimaryKey",
+                    format!("Missing primary key value for {key}"),
+                )
+            })?;
+        if value.value.is_none() {
+            return Err(ToolErrorDto::new(
+                "dbMissingPrimaryKey",
+                "Primary key values cannot be NULL",
+            ));
+        }
+        collected.push(value);
+    }
+    Ok(collected)
+}
+
 fn truncate_text(value: String) -> String {
     if value.len() <= MAX_CELL_TEXT {
         return value;
@@ -2225,5 +2474,150 @@ INSERT INTO imported VALUES (1, 'x');
         assert_eq!(result.rows[0][2].kind, "float");
         assert_eq!(result.rows[0][3].text.as_deref(), Some("4142"));
         assert_eq!(result.rows[0][4].kind, "null");
+    }
+
+    #[test]
+    fn sanitizes_sql_keywords() {
+        assert_eq!(
+            sanitize_sql_keyword(Some(" utf8mb4 "), "charset").expect("valid"),
+            Some("utf8mb4".to_owned())
+        );
+        assert_eq!(
+            sanitize_sql_keyword(Some("   "), "charset").expect("empty"),
+            None
+        );
+        assert!(sanitize_sql_keyword(Some("utf8; DROP TABLE x"), "charset").is_err());
+    }
+
+    #[tokio::test]
+    async fn sqlite_insert_and_delete_rows() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let path = dir.path().join("rows.db");
+        {
+            let conn = Connection::open(&path).expect("seed db");
+            conn.execute_batch(
+                "CREATE TABLE items (
+                    id INTEGER PRIMARY KEY,
+                    name TEXT NOT NULL,
+                    note TEXT DEFAULT 'n/a'
+                 );",
+            )
+            .expect("schema");
+        }
+        let manager = DatabaseManager::new();
+        let state = manager
+            .connect(DbConnectInput {
+                engine: "sqlite".to_owned(),
+                name: None,
+                host: String::new(),
+                port: 0,
+                username: String::new(),
+                password: None,
+                database: String::new(),
+                file_path: path.to_string_lossy().into_owned(),
+                create: false,
+                tls: false,
+                timeout_ms: 5000,
+            })
+            .await
+            .expect("connect");
+
+        let inserted = manager
+            .insert_row(DbInsertRowInput {
+                session_id: state.session_id.clone(),
+                database: Some("main".to_owned()),
+                table: "items".to_owned(),
+                values: vec![
+                    DbUpdateValueInput {
+                        column: "name".to_owned(),
+                        value: Some("alpha".to_owned()),
+                    },
+                    DbUpdateValueInput {
+                        column: "note".to_owned(),
+                        value: None,
+                    },
+                ],
+            })
+            .await
+            .expect("insert with values");
+        assert_eq!(inserted.rows_affected, 1);
+        assert_eq!(inserted.last_insert_id, Some(1));
+
+        // No values => DEFAULT VALUES (note default applies, name NOT NULL fails).
+        let missing_required = manager
+            .insert_row(DbInsertRowInput {
+                session_id: state.session_id.clone(),
+                database: None,
+                table: "items".to_owned(),
+                values: vec![],
+            })
+            .await;
+        assert!(missing_required.is_err());
+
+        let default_row = manager
+            .insert_row(DbInsertRowInput {
+                session_id: state.session_id.clone(),
+                database: None,
+                table: "items".to_owned(),
+                values: vec![DbUpdateValueInput {
+                    column: "name".to_owned(),
+                    value: Some("beta".to_owned()),
+                }],
+            })
+            .await
+            .expect("insert with default");
+        assert_eq!(default_row.last_insert_id, Some(2));
+
+        let unknown_column = manager
+            .insert_row(DbInsertRowInput {
+                session_id: state.session_id.clone(),
+                database: None,
+                table: "items".to_owned(),
+                values: vec![DbUpdateValueInput {
+                    column: "missing".to_owned(),
+                    value: Some("x".to_owned()),
+                }],
+            })
+            .await;
+        assert_eq!(unknown_column.expect_err("unknown").code, "dbUnknownColumn");
+
+        let deleted = manager
+            .delete_row(DbDeleteRowInput {
+                session_id: state.session_id.clone(),
+                database: Some("main".to_owned()),
+                table: "items".to_owned(),
+                primary_keys: vec![DbUpdateValueInput {
+                    column: "id".to_owned(),
+                    value: Some("1".to_owned()),
+                }],
+            })
+            .await
+            .expect("delete");
+        assert_eq!(deleted.rows_affected, 1);
+
+        let data = manager
+            .table_data(DbTableDataInput {
+                session_id: state.session_id.clone(),
+                database: Some("main".to_owned()),
+                table: "items".to_owned(),
+                limit: 100,
+                offset: 0,
+            })
+            .await
+            .expect("table data");
+        assert_eq!(data.rows.len(), 1);
+        assert_eq!(data.rows[0][1].text.as_deref(), Some("beta"));
+        assert_eq!(data.rows[0][2].text.as_deref(), Some("n/a"));
+
+        let unsupported = manager
+            .create_database(DbCreateDatabaseInput {
+                session_id: state.session_id.clone(),
+                name: "other".to_owned(),
+                charset: None,
+                collation: None,
+            })
+            .await;
+        assert_eq!(unsupported.expect_err("sqlite").code, "dbUnsupported");
+        assert!(manager.disconnect(&state.session_id).await);
     }
 }

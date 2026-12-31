@@ -488,6 +488,18 @@ pub struct AiFrameRef {
     pub latency_ms: Option<f64>,
 }
 
+/// Persisted profile snapshot synced from the UI stores. It lets the built-in
+/// assistant and external MCP clients resolve SSH/database profiles configured
+/// in the app even when no frontend context is attached to the request.
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AiInventory {
+    #[serde(default)]
+    pub ssh_profiles: Vec<AiSshProfileRef>,
+    #[serde(default)]
+    pub db_profiles: Vec<AiDbProfileRef>,
+}
+
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct AiUiContext {

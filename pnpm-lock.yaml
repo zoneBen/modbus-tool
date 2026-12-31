@@ -202,6 +202,9 @@ importers:
       cn:
         specifier: ^0.5.2
         version: 0.5.2
+      highlight.js:
+        specifier: ^11.13.0
+        version: 11.13.0
       jsqr:
         specifier: ^1.4.0
         version: 1.4.0
@@ -1346,6 +1349,10 @@ packages:
 
   hey-listen@1.0.8:
     resolution: {integrity: sha512-COpmrF2NOg4TBWUJ5UVyaCU2A88wEMkUPK4hNqyCkqHbxT92BbvfjoSozkAIIm6XhicGlJHhFdullInrdhwU8Q==}
+
+  highlight.js@11.13.0:
+    resolution: {integrity: sha512-eyn4tCkC3kKevzvqd8cCxa2q32BRvWj9unB3+4X+2O1JYYuet+bOcKi5eSmnj/T4efffovvinVoYZa0qO/PgQw==}
+    engines: {node: '>=20.0.0'}
 
   hookable@5.5.3:
     resolution: {integrity: sha512-Yc+BQe8SvoXH1643Qez1zqLRmbA5rCL+sSmk6TVos0LWVfNIB7PGncdlId77WzLGSIB5KaWgTaNTs2lNVEI6VQ==}
@@ -2994,6 +3001,8 @@ snapshots:
       hookified: 1.15.1
 
   hey-listen@1.0.8: {}
+
+  highlight.js@11.13.0: {}
 
   hookable@5.5.3: {}
 

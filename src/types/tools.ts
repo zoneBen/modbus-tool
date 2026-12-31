@@ -773,6 +773,39 @@ export interface SshDownloadInput {
   localPath: string;
 }
 
+export interface SshFileContent {
+  path: string;
+  size: number;
+  modifiedMs: number;
+  /** Base64-encoded raw bytes. */
+  data: string;
+}
+
+export interface SshWriteFileInput {
+  sessionId: string;
+  path: string;
+  /** Base64-encoded raw bytes. */
+  data: string;
+}
+
+export interface SshWriteFileResult {
+  path: string;
+  bytes: number;
+}
+
+export interface LocalFileContent {
+  path: string;
+  size: number;
+  modifiedMs: number;
+  /** Base64-encoded raw bytes. */
+  data: string;
+}
+
+export interface LocalFileWriteResult {
+  path: string;
+  bytes: number;
+}
+
 export type MdPdfStyle = "technical" | "compact" | "editorial" | "minimal";
 export type MdPdfPaper = "a4" | "letter";
 

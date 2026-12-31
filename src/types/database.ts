@@ -209,3 +209,30 @@ export interface DbImportResult {
   errors: string[];
   elapsedMs: number;
 }
+
+export interface DbCreateDatabaseInput {
+  sessionId: string;
+  name: string;
+  charset?: string;
+  collation?: string;
+}
+
+export interface DbInsertRowInput {
+  sessionId: string;
+  database?: string;
+  table: string;
+  values: DbUpdateValueInput[];
+}
+
+export interface DbInsertRowResult {
+  rowsAffected: number;
+  lastInsertId?: number;
+  elapsedMs: number;
+}
+
+export interface DbDeleteRowInput {
+  sessionId: string;
+  database?: string;
+  table: string;
+  primaryKeys: DbUpdateValueInput[];
+}

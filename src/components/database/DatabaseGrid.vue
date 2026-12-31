@@ -14,6 +14,7 @@ const props = withDefaults(
     editable?: boolean;
     primaryKeys?: string[];
     showTruncated?: boolean;
+    selectedRow?: number | null;
   }>(),
   {
     loading: false,
@@ -21,6 +22,7 @@ const props = withDefaults(
     editable: false,
     primaryKeys: () => [],
     showTruncated: true,
+    selectedRow: null,
   },
 );
 
@@ -33,6 +35,7 @@ const emit = defineEmits<{
     event: "contextmenu",
     payload: { event: MouseEvent; rowIndex: number; columnIndex: number },
   ): void;
+  (event: "select", rowIndex: number): void;
 }>();
 
 const { t } = useI18n();
@@ -214,7 +217,9 @@ watch(
           <tr
             v-for="(row, rowIndex) in rows"
             :key="rowIndex"
-            class="border-b border-hairline/60 last:border-0 hover:bg-overlay-1"
+            class="cursor-pointer border-b border-hairline/60 last:border-0 hover:bg-overlay-1"
+            :class="selectedRow === rowIndex ? 'bg-rx/10 hover:bg-rx/10' : ''"
+            @click="emit('select', rowIndex)"
           >
             <td
               class="numeric border-r border-hairline/60 px-2 py-1 text-right text-[9px] text-muted-foreground"

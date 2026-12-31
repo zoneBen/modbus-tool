@@ -4,8 +4,8 @@
 use serde_json::{Value, json};
 
 use crate::tools::model::{
-    DbCompareInput, DbConnectInput, DbDataCompareInput, DbImportInput, DbQueryInput,
-    DbTableDataInput, DbUpdateRowInput,
+    DbCompareInput, DbConnectInput, DbCreateDatabaseInput, DbDataCompareInput, DbDeleteRowInput,
+    DbImportInput, DbInsertRowInput, DbQueryInput, DbTableDataInput, DbUpdateRowInput,
 };
 
 use super::super::model::{ToolFeature, ToolRisk};
@@ -78,6 +78,24 @@ pub fn definitions() -> Vec<ToolDef> {
                     "type": "object",
                     "properties": { "sessionId": { "type": "string" } },
                     "required": ["sessionId"]
+                })
+            },
+        },
+        ToolDef {
+            name: "db_create_database",
+            description: "Create a new database on a live MySQL session (CREATE DATABASE). SQLite sessions are file-based and unsupported. Requires confirmation.",
+            feature: ToolFeature::Database,
+            risk: ToolRisk::Sensitive,
+            schema: || {
+                json!({
+                    "type": "object",
+                    "properties": {
+                        "sessionId": { "type": "string" },
+                        "name": { "type": "string" },
+                        "charset": { "type": "string", "description": "Optional MySQL character set, e.g. utf8mb4" },
+                        "collation": { "type": "string", "description": "Optional MySQL collation, e.g. utf8mb4_general_ci" }
+                    },
+                    "required": ["sessionId", "name"]
                 })
             },
         },
@@ -192,6 +210,62 @@ pub fn definitions() -> Vec<ToolDef> {
             },
         },
         ToolDef {
+            name: "db_insert_row",
+            description: "Insert a row into a table (omitted columns use their defaults/NULL). Requires confirmation.",
+            feature: ToolFeature::Database,
+            risk: ToolRisk::Sensitive,
+            schema: || {
+                json!({
+                    "type": "object",
+                    "properties": {
+                        "sessionId": { "type": "string" },
+                        "database": { "type": "string" },
+                        "table": { "type": "string" },
+                        "values": {
+                            "type": "array",
+                            "items": {
+                                "type": "object",
+                                "properties": {
+                                    "column": { "type": "string" },
+                                    "value": { "type": ["string", "null"] }
+                                },
+                                "required": ["column"]
+                            }
+                        }
+                    },
+                    "required": ["sessionId", "table", "values"]
+                })
+            },
+        },
+        ToolDef {
+            name: "db_delete_row",
+            description: "Delete a single row identified by primary keys. Requires confirmation.",
+            feature: ToolFeature::Database,
+            risk: ToolRisk::Sensitive,
+            schema: || {
+                json!({
+                    "type": "object",
+                    "properties": {
+                        "sessionId": { "type": "string" },
+                        "database": { "type": "string" },
+                        "table": { "type": "string" },
+                        "primaryKeys": {
+                            "type": "array",
+                            "items": {
+                                "type": "object",
+                                "properties": {
+                                    "column": { "type": "string" },
+                                    "value": { "type": ["string", "null"] }
+                                },
+                                "required": ["column"]
+                            }
+                        }
+                    },
+                    "required": ["sessionId", "table", "primaryKeys"]
+                })
+            },
+        },
+        ToolDef {
             name: "db_compare_structure",
             description: "Compare table structures between two live database sessions.",
             feature: ToolFeature::Database,
@@ -279,6 +353,13 @@ pub async fn dispatch(
             };
             direct(runtime.database.databases(&session_id).await)
         }
+        "db_create_database" => match parse_args::<DbCreateDatabaseInput>(args) {
+            Ok(input) => match runtime.database.create_database(input).await {
+                Ok(()) => Ok(json!({ "created": true })),
+                Err(error) => Err(error_message(error)),
+            },
+            Err(error) => Err(error),
+        },
         "db_tables" => {
             let session_id = match string_arg(&args, "sessionId") {
                 Ok(value) => value,
@@ -314,6 +395,14 @@ pub async fn dispatch(
         },
         "db_update_row" => match parse_args::<DbUpdateRowInput>(args) {
             Ok(input) => direct(runtime.database.update_row(input).await),
+            Err(error) => Err(error),
+        },
+        "db_insert_row" => match parse_args::<DbInsertRowInput>(args) {
+            Ok(input) => direct(runtime.database.insert_row(input).await),
+            Err(error) => Err(error),
+        },
+        "db_delete_row" => match parse_args::<DbDeleteRowInput>(args) {
+            Ok(input) => direct(runtime.database.delete_row(input).await),
             Err(error) => Err(error),
         },
         "db_compare_structure" => match parse_args::<DbCompareInput>(args) {

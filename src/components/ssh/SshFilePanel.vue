@@ -3,6 +3,7 @@ import {
   ArrowUp,
   Download,
   File,
+  FilePen,
   Folder,
   FolderPlus,
   Link2,
@@ -14,6 +15,7 @@ import {
 import { computed, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import { useI18n } from "vue-i18n";
 import { toast } from "vue-sonner";
+import SshFileEditor from "@/components/ssh/SshFileEditor.vue";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Switch } from "@/components/ui/switch";
@@ -37,6 +39,9 @@ const entries = ref<SshFileEntry[]>([]);
 const busy = ref(false);
 const error = ref<string | null>(null);
 const transfer = ref<SshTransferEvent | null>(null);
+const editorOpen = ref(false);
+const editingPath = ref("");
+const menu = ref<{ x: number; y: number; entry: SshFileEntry } | null>(null);
 let unlisten: (() => void) | null = null;
 
 const crumbs = computed(() => {
@@ -93,8 +98,47 @@ function enter(entry: SshFileEntry): void {
   if (entry.isDir) {
     void load(entry.path);
   } else {
-    void download(entry);
+    editEntry(entry);
   }
+}
+
+function editEntry(entry: SshFileEntry): void {
+  if (entry.isDir) return;
+  menu.value = null;
+  editingPath.value = entry.path;
+  editorOpen.value = true;
+}
+
+function openEntryMenu(event: MouseEvent, entry: SshFileEntry): void {
+  const x = Math.min(event.clientX, Math.max(8, window.innerWidth - 180));
+  const y = Math.min(event.clientY, Math.max(8, window.innerHeight - 180));
+  menu.value = { x, y, entry };
+}
+
+function closeMenu(): void {
+  menu.value = null;
+}
+
+function onKeydown(event: KeyboardEvent): void {
+  if (event.key === "Escape") closeMenu();
+}
+
+function downloadFromMenu(): void {
+  const entry = menu.value?.entry;
+  menu.value = null;
+  if (entry) void download(entry);
+}
+
+function renameFromMenu(): void {
+  const entry = menu.value?.entry;
+  menu.value = null;
+  if (entry) void renameEntry(entry);
+}
+
+function removeFromMenu(): void {
+  const entry = menu.value?.entry;
+  menu.value = null;
+  if (entry) void removeEntry(entry);
 }
 
 async function download(entry: SshFileEntry): Promise<void> {
@@ -206,6 +250,8 @@ watch(
 );
 
 onMounted(async () => {
+  window.addEventListener("click", closeMenu);
+  window.addEventListener("keydown", onKeydown);
   unlisten = await ipc.on("ssh:transfer", (event) => {
     if (event.sessionId !== props.sessionId) return;
     transfer.value = event;
@@ -219,6 +265,8 @@ onMounted(async () => {
 });
 
 onBeforeUnmount(() => {
+  window.removeEventListener("click", closeMenu);
+  window.removeEventListener("keydown", onKeydown);
   unlisten?.();
   unlisten = null;
 });
@@ -337,11 +385,12 @@ onBeforeUnmount(() => {
         v-for="entry in entries"
         :key="entry.path"
         class="group flex items-center gap-2 border-b border-hairline/60 px-2 py-1.5 hover:bg-overlay-1"
+        @contextmenu.prevent="openEntryMenu($event, entry)"
       >
         <button
           type="button"
           class="flex min-w-0 flex-1 items-center gap-1.5 text-left"
-          :title="entry.path"
+          :title="entry.isDir ? entry.path : t('networkTools.ssh.editHint', { name: entry.name })"
           @dblclick="enter(entry)"
           @click="entry.isDir ? enter(entry) : undefined"
         >
@@ -361,6 +410,15 @@ onBeforeUnmount(() => {
         <div
           class="flex shrink-0 items-center gap-0.5 opacity-0 transition-opacity group-hover:opacity-100"
         >
+          <button
+            v-if="!entry.isDir"
+            type="button"
+            class="rounded p-1 text-muted-foreground hover:bg-overlay-2 hover:text-rx"
+            :title="t('networkTools.ssh.editFile')"
+            @click="editEntry(entry)"
+          >
+            <FilePen class="size-3" />
+          </button>
           <button
             v-if="!entry.isDir"
             type="button"
@@ -400,4 +458,49 @@ onBeforeUnmount(() => {
       {{ t("networkTools.ssh.permissionsHint") }}
     </div>
   </aside>
+
+  <div
+    v-if="menu"
+    class="fixed z-50 w-[164px] overflow-hidden rounded-lg border border-hairline-strong bg-[color:var(--glass-strong)] py-1 text-[11px] shadow-2xl shadow-black/40 backdrop-blur-xl"
+    :style="{ left: `${menu.x}px`, top: `${menu.y}px` }"
+    @click.stop
+  >
+    <button
+      v-if="!menu.entry.isDir"
+      type="button"
+      class="block w-full px-3 py-1.5 text-left text-[11px] text-foreground hover:bg-overlay-1"
+      @click="editEntry(menu.entry)"
+    >
+      {{ t("networkTools.ssh.editFile") }}
+    </button>
+    <button
+      v-if="!menu.entry.isDir"
+      type="button"
+      class="block w-full px-3 py-1.5 text-left text-[11px] text-foreground hover:bg-overlay-1"
+      @click="downloadFromMenu"
+    >
+      {{ t("networkTools.ssh.download") }}
+    </button>
+    <button
+      type="button"
+      class="block w-full px-3 py-1.5 text-left text-[11px] text-foreground hover:bg-overlay-1"
+      @click="renameFromMenu"
+    >
+      {{ t("networkTools.ssh.rename") }}
+    </button>
+    <button
+      type="button"
+      class="block w-full px-3 py-1.5 text-left text-[11px] text-error hover:bg-overlay-1"
+      @click="removeFromMenu"
+    >
+      {{ t("networkTools.ssh.remove") }}
+    </button>
+  </div>
+
+  <SshFileEditor
+    v-model:open="editorOpen"
+    :session-id="sessionId"
+    :path="editingPath"
+    @saved="load()"
+  />
 </template>

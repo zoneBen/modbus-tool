@@ -2,6 +2,7 @@ import type {
   AiCapabilities,
   AiCapabilityKey,
   AiConfig,
+  AiInventory,
   AiProviderConfig,
   AiProviderProfile,
   AiUiContext,
@@ -184,11 +185,13 @@ export interface AiContextSources {
 }
 
 /**
- * Build the sanitized UI context sent to the AI backend. Only explicitly
- * listed metadata fields are copied; passwords / passphrases never leave the
- * frontend stores.
+ * Build the sanitized SSH/database profile inventory persisted to the backend
+ * so AI tools can resolve terminals configured in the SSH console (including
+ * external MCP clients that have no chat context attached).
  */
-export function buildAiContext(sources: AiContextSources): AiUiContext {
+export function buildAiInventory(
+  sources: Pick<AiContextSources, "sshProfiles" | "sshSecrets" | "dbProfiles" | "dbPasswords">,
+): AiInventory {
   return {
     sshProfiles: sources.sshProfiles.map((profile) => {
       const isKey = profile.auth === "key";
@@ -224,6 +227,19 @@ export function buildAiContext(sources: AiContextSources): AiUiContext {
       tls: Boolean(profile.tls),
       hasSavedPassword: Boolean(profile.savePassword && sources.dbPasswords[profile.id]),
     })),
+  };
+}
+
+/**
+ * Build the sanitized UI context sent to the AI backend. Only explicitly
+ * listed metadata fields are copied; passwords / passphrases never leave the
+ * frontend stores.
+ */
+export function buildAiContext(sources: AiContextSources): AiUiContext {
+  const inventory = buildAiInventory(sources);
+  return {
+    sshProfiles: inventory.sshProfiles,
+    dbProfiles: inventory.dbProfiles,
     mqttBrokers: sources.mqttBrokers.map((broker) => ({
       id: broker.id,
       name: broker.name,

@@ -34,7 +34,7 @@ pub fn definitions() -> Vec<ToolDef> {
         },
         ToolDef {
             name: "ssh_list",
-            description: "List live SSH terminal sessions.",
+            description: "List live SSH terminal sessions and configured SSH terminals from the SSH console (returns sessions and targets; use target names with ssh_execute / ssh_connect).",
             feature: ToolFeature::Ssh,
             risk: ToolRisk::Read,
             schema: || json!({ "type": "object", "properties": {} }),
@@ -257,7 +257,10 @@ pub async fn dispatch(
     let result = match name {
         "ssh_targets" => ssh_targets_tool(runtime, ctx, &args),
         "ssh_list" => match to_value(&runtime.ssh.list()) {
-            Ok(value) => Ok(json!({ "sessions": value })),
+            Ok(sessions) => Ok(json!({
+                "sessions": sessions,
+                "targets": describe_ssh_targets(runtime, ctx.inventory),
+            })),
             Err(error) => Err(error),
         },
         "ssh_execute" => ssh_execute_tool(runtime, ctx, args).await,
