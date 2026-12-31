@@ -1,6 +1,6 @@
 export type AutonomyMode = "confirm" | "full";
 
-export type AiProtocol = "openai" | "anthropic";
+export type AiProtocol = "openai" | "anthropic" | "ollama";
 
 export interface AiProviderConfig {
   protocol: AiProtocol;
@@ -8,6 +8,14 @@ export interface AiProviderConfig {
   model: string;
   timeoutMs: number;
   maxTokens: number | null;
+}
+
+export interface AiOllamaModel {
+  name: string;
+  size: number;
+  modifiedAt: string;
+  parameterSize?: string | null;
+  quantizationLevel?: string | null;
 }
 
 export interface AiCapabilities {
@@ -357,8 +365,8 @@ export const AI_PROVIDER_PRESETS: ReadonlyArray<{
   {
     id: "ollama",
     label: "Ollama (本地)",
-    protocol: "openai",
-    baseUrl: "http://127.0.0.1:11434/v1",
+    protocol: "ollama",
+    baseUrl: "http://127.0.0.1:11434",
     model: "qwen2.5:7b",
   },
   {

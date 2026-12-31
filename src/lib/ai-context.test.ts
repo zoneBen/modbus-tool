@@ -157,6 +157,20 @@ describe("normalizeAiConfig", () => {
     expect(normalized.provider.protocol).toBe("anthropic");
   });
 
+  it("keeps ollama protocol when configured", () => {
+    const normalized = normalizeAiConfig({
+      provider: {
+        protocol: "ollama",
+        baseUrl: "http://127.0.0.1:11434",
+        model: "qwen3.5:4b",
+        timeoutMs: 120000,
+        maxTokens: null,
+      },
+    });
+    expect(normalized.provider.protocol).toBe("ollama");
+    expect(normalized.provider.model).toBe("qwen3.5:4b");
+  });
+
   it("clamps maxSteps and validates autonomy", () => {
     const normalized = normalizeAiConfig({
       autonomy: "full",

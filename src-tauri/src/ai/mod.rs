@@ -5,6 +5,7 @@ pub mod agent;
 pub mod anthropic;
 pub mod compact;
 pub mod model;
+pub mod ollama;
 pub mod provider;
 pub mod redact;
 pub mod runtime;
@@ -640,6 +641,38 @@ pub fn ai_inventory_sync(
     inventory: AiInventory,
 ) -> ToolResult<()> {
     runtime::save_inventory(&manager.runtime, &inventory).map_err(ai_error)
+}
+
+#[tauri::command]
+pub async fn ai_ollama_models(
+    manager: State<'_, Arc<AiManager>>,
+    base_url: Option<String>,
+) -> ToolResult<Vec<ollama::OllamaModelDto>> {
+    let config = load_config(&manager.runtime.app_data_dir);
+    let base = base_url
+        .map(|value| value.trim().to_owned())
+        .filter(|value| !value.is_empty())
+        .unwrap_or_else(|| config.provider.base_url.clone());
+    let key = manager.api_key(&config);
+    ollama::list_models(&base, &key).await.map_err(ai_error)
+}
+
+#[tauri::command]
+pub async fn ai_ollama_pull_model(
+    manager: State<'_, Arc<AiManager>>,
+    model: String,
+    base_url: Option<String>,
+) -> ToolResult<String> {
+    let config = load_config(&manager.runtime.app_data_dir);
+    let base = base_url
+        .map(|value| value.trim().to_owned())
+        .filter(|value| !value.is_empty())
+        .unwrap_or_else(|| config.provider.base_url.clone());
+    let key = manager.api_key(&config);
+    ollama::pull_model(&base, &key, &model)
+        .await
+        .map_err(ai_error)?;
+    Ok(model.trim().to_owned())
 }
 
 #[tauri::command]

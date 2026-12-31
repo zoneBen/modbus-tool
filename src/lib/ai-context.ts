@@ -22,7 +22,12 @@ function normalizeProvider(input: Partial<AiProviderConfig> | null | undefined):
   const base = DEFAULT_AI_CONFIG.provider;
   const provider = { ...base, ...(input ?? {}) };
   return {
-    protocol: provider.protocol === "anthropic" ? "anthropic" : "openai",
+    protocol:
+      provider.protocol === "anthropic"
+        ? "anthropic"
+        : provider.protocol === "ollama"
+          ? "ollama"
+          : "openai",
     baseUrl: typeof provider.baseUrl === "string" ? provider.baseUrl : base.baseUrl,
     model: typeof provider.model === "string" ? provider.model : base.model,
     timeoutMs:

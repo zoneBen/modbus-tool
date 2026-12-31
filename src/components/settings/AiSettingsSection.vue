@@ -1,5 +1,15 @@
 <script setup lang="ts">
-import { Bot, CheckCircle2, FolderOpen, PlugZap, Plus, Save, Trash2 } from "@lucide/vue";
+import {
+  Bot,
+  CheckCircle2,
+  Download,
+  FolderOpen,
+  PlugZap,
+  Plus,
+  RefreshCw,
+  Save,
+  Trash2,
+} from "@lucide/vue";
 import { computed, onMounted, ref } from "vue";
 import { useI18n } from "vue-i18n";
 import { toast } from "vue-sonner";
@@ -24,6 +34,7 @@ import {
   AI_PROVIDER_PRESETS,
   DEFAULT_AI_PROVIDER,
   type AiCapabilityKey,
+  type AiOllamaModel,
   type AiProtocol,
   type AiProviderProfile,
 } from "@/types/ai";
@@ -42,6 +53,9 @@ const testing = ref(false);
 const presetId = ref("");
 const clearKeyOpen = ref(false);
 const removeProfileOpen = ref(false);
+const ollamaModels = ref<AiOllamaModel[]>([]);
+const loadingOllamaModels = ref(false);
+const pullingModel = ref(false);
 
 const activeProfile = computed<AiProviderProfile>(
   () =>
@@ -52,6 +66,20 @@ const activeProfile = computed<AiProviderProfile>(
 const apiKeyConfigured = computed<boolean>(() =>
   Boolean(ai.apiKeysConfigured[draft.value.activeProfileId]),
 );
+
+const isOllama = computed<boolean>(() => draft.value.provider.protocol === "ollama");
+
+const ollamaModelOptions = computed(() => {
+  const options = ollamaModels.value.map((model) => ({
+    value: model.name,
+    label: model.parameterSize ? `${model.name} · ${model.parameterSize}` : model.name,
+  }));
+  const current = draft.value.provider.model.trim();
+  if (current && !options.some((option) => option.value === current)) {
+    options.unshift({ value: current, label: current });
+  }
+  return options;
+});
 
 const profileOptions = computed(() =>
   draft.value.profiles.map((profile) => ({ value: profile.id, label: profile.name || profile.id })),
@@ -75,12 +103,68 @@ const presetOptions = computed(() => [
 const protocolOptions = computed(() => [
   { value: "openai", label: t("settingsPage.ai.protocolOpenai") },
   { value: "anthropic", label: t("settingsPage.ai.protocolAnthropic") },
+  { value: "ollama", label: t("settingsPage.ai.protocolOllama") },
 ]);
 
 function selectProtocol(value: string | number): void {
+  const next = String(value);
   draft.value.provider.protocol = (
-    String(value) === "anthropic" ? "anthropic" : "openai"
+    next === "anthropic" ? "anthropic" : next === "ollama" ? "ollama" : "openai"
   ) as AiProtocol;
+  if (draft.value.provider.protocol === "ollama") {
+    if (!draft.value.provider.baseUrl.trim()) {
+      draft.value.provider.baseUrl = "http://127.0.0.1:11434";
+    }
+  } else {
+    ollamaModels.value = [];
+  }
+}
+
+async function loadOllamaModels(notify = true): Promise<void> {
+  if (loadingOllamaModels.value) return;
+  loadingOllamaModels.value = true;
+  try {
+    const models = await ipc.aiOllamaModels(draft.value.provider.baseUrl.trim() || null);
+    ollamaModels.value = models;
+    if (!models.length) {
+      if (notify) toast.info(t("settingsPage.ai.ollamaModelsEmpty"));
+      return;
+    }
+    if (notify) {
+      toast.success(t("settingsPage.ai.ollamaModelsLoaded", { count: models.length }));
+    }
+    if (!draft.value.provider.model.trim()) {
+      draft.value.provider.model = models[0].name;
+    }
+  } catch (error: unknown) {
+    toast.error(t("settingsPage.ai.ollamaModelsFailed"), {
+      description: formatAiError(error),
+    });
+  } finally {
+    loadingOllamaModels.value = false;
+  }
+}
+
+async function pullOllamaModel(): Promise<void> {
+  if (pullingModel.value) return;
+  const model = draft.value.provider.model.trim();
+  if (!model) {
+    toast.info(t("settingsPage.ai.ollamaPullNeedsModel"));
+    return;
+  }
+  if (!window.confirm(t("settingsPage.ai.ollamaPullConfirm", { model }))) return;
+  pullingModel.value = true;
+  try {
+    await ipc.aiOllamaPullModel(model, draft.value.provider.baseUrl.trim() || null);
+    toast.success(t("settingsPage.ai.ollamaPulled", { model }));
+    await loadOllamaModels(false);
+  } catch (error: unknown) {
+    toast.error(t("settingsPage.ai.ollamaPullFailed"), {
+      description: formatAiError(error),
+    });
+  } finally {
+    pullingModel.value = false;
+  }
 }
 
 const capabilityItems = computed<Array<{ key: AiCapabilityKey; title: string; hint: string }>>(() =>
@@ -99,6 +183,7 @@ function selectPreset(value: string | number): void {
   draft.value.provider.protocol = preset.protocol;
   draft.value.provider.baseUrl = preset.baseUrl;
   draft.value.provider.model = preset.model;
+  ollamaModels.value = [];
 }
 
 function refreshProviderInputs(): void {
@@ -130,6 +215,7 @@ function selectProfile(value: string | number): void {
   draft.value.provider = { ...target.provider };
   presetId.value = "";
   apiKeyInput.value = "";
+  ollamaModels.value = [];
   refreshProviderInputs();
 }
 
@@ -153,6 +239,7 @@ function addProfile(): void {
   draft.value.provider = { ...provider };
   presetId.value = "";
   apiKeyInput.value = "";
+  ollamaModels.value = [];
   refreshProviderInputs();
 }
 
@@ -168,6 +255,7 @@ function removeProfile(): void {
   draft.value.provider = { ...remaining[0].provider };
   presetId.value = "";
   apiKeyInput.value = "";
+  ollamaModels.value = [];
   refreshProviderInputs();
 }
 
@@ -176,6 +264,7 @@ function syncDraftFromStore(): void {
   const active = draft.value.profiles.find((profile) => profile.id === draft.value.activeProfileId);
   if (active) draft.value.provider = { ...active.provider };
   mcpHttpPortInput.value = String(draft.value.mcpHttpPort);
+  ollamaModels.value = [];
   refreshProviderInputs();
 }
 
@@ -382,7 +471,7 @@ onMounted(async () => {
           id="ai-base-url"
           v-model="draft.provider.baseUrl"
           class="h-9 rounded-md border-hairline-strong bg-well text-[12px]"
-          placeholder="https://api.deepseek.com"
+          :placeholder="isOllama ? 'http://127.0.0.1:11434' : 'https://api.deepseek.com'"
           autocomplete="off"
           spellcheck="false"
         />
@@ -395,10 +484,55 @@ onMounted(async () => {
           id="ai-model"
           v-model="draft.provider.model"
           class="h-9 rounded-md border-hairline-strong bg-well text-[12px]"
-          placeholder="deepseek-chat"
+          :placeholder="isOllama ? 'qwen3.5:4b' : 'deepseek-chat'"
           autocomplete="off"
           spellcheck="false"
         />
+      </div>
+      <div v-if="isOllama" class="grid grid-cols-[150px_minmax(0,1fr)] items-start gap-3">
+        <span class="pt-1.5 text-[12px] text-muted-foreground">
+          {{ t("settingsPage.ai.ollamaLocalModels") }}
+        </span>
+        <div class="space-y-1.5">
+          <div class="flex flex-wrap items-center gap-2">
+            <Button
+              variant="outline"
+              size="sm"
+              class="h-8 shrink-0 gap-1.5 px-2.5 text-[11px]"
+              :disabled="loadingOllamaModels || pullingModel"
+              @click="loadOllamaModels()"
+            >
+              <RefreshCw class="size-3.5" :class="{ 'animate-spin': loadingOllamaModels }" />
+              {{
+                loadingOllamaModels
+                  ? t("settingsPage.ai.ollamaLoading")
+                  : t("settingsPage.ai.ollamaLoadModels")
+              }}
+            </Button>
+            <Button
+              variant="ghost"
+              size="sm"
+              class="h-8 shrink-0 gap-1.5 px-2.5 text-[11px] text-muted-foreground"
+              :disabled="loadingOllamaModels || pullingModel || !draft.provider.model.trim()"
+              @click="pullOllamaModel"
+            >
+              <Download class="size-3.5" />
+              {{
+                pullingModel ? t("settingsPage.ai.ollamaPulling") : t("settingsPage.ai.ollamaPull")
+              }}
+            </Button>
+            <div v-if="ollamaModels.length" class="min-w-[200px] max-w-[360px] flex-1">
+              <FormSelect
+                :model-value="draft.provider.model"
+                :options="ollamaModelOptions"
+                @update:model-value="(value) => (draft.provider.model = String(value))"
+              />
+            </div>
+          </div>
+          <p class="text-[11px] text-muted-foreground">
+            {{ t("settingsPage.ai.ollamaModelsHint") }}
+          </p>
+        </div>
       </div>
       <div class="grid grid-cols-[150px_minmax(0,1fr)] items-start gap-3">
         <label class="pt-2 text-[12px] text-muted-foreground" for="ai-api-key">
@@ -429,18 +563,24 @@ onMounted(async () => {
             <span
               class="rounded-full border px-2 py-0.5"
               :class="
-                apiKeyConfigured
+                apiKeyConfigured || isOllama
                   ? 'border-signal/25 bg-signal/10 text-signal'
                   : 'border-warn/25 bg-warn/10 text-warn'
               "
             >
               {{
-                apiKeyConfigured
-                  ? t("settingsPage.ai.apiKeyConfigured")
-                  : t("settingsPage.ai.apiKeyMissing")
+                isOllama && !apiKeyConfigured
+                  ? t("settingsPage.ai.ollamaNoApiKey")
+                  : apiKeyConfigured
+                    ? t("settingsPage.ai.apiKeyConfigured")
+                    : t("settingsPage.ai.apiKeyMissing")
               }}
             </span>
-            <span class="text-muted-foreground">{{ t("settingsPage.ai.apiKeyHint") }}</span>
+            <span class="text-muted-foreground">
+              {{
+                isOllama ? t("settingsPage.ai.ollamaApiKeyHint") : t("settingsPage.ai.apiKeyHint")
+              }}
+            </span>
           </div>
         </div>
       </div>

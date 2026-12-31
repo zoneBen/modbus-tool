@@ -11,6 +11,7 @@ use uuid::Uuid;
 
 use super::anthropic;
 use super::model::AiProviderConfig;
+use super::ollama;
 use super::redact::safe_text;
 use super::runtime::AiCancel;
 
@@ -176,6 +177,7 @@ pub fn normalize_endpoint(base_url: &str) -> Result<String, String> {
 pub enum ProviderProtocol {
     OpenAi,
     Anthropic,
+    Ollama,
 }
 
 pub struct ProviderClient {
@@ -194,12 +196,15 @@ impl ProviderClient {
     pub fn from_config(config: &AiProviderConfig, api_key: String) -> Result<Self, String> {
         let protocol = if config.protocol.trim().eq_ignore_ascii_case("anthropic") {
             ProviderProtocol::Anthropic
+        } else if config.protocol.trim().eq_ignore_ascii_case("ollama") {
+            ProviderProtocol::Ollama
         } else {
             ProviderProtocol::OpenAi
         };
         let endpoint = match protocol {
             ProviderProtocol::OpenAi => normalize_endpoint(&config.base_url)?,
             ProviderProtocol::Anthropic => anthropic::normalize_endpoint(&config.base_url)?,
+            ProviderProtocol::Ollama => ollama::normalize_endpoint(&config.base_url)?,
         };
         if config.model.trim().is_empty() {
             return Err("未配置 LLM 模型名称（设置 → AI 助手）".to_owned());
@@ -247,6 +252,7 @@ impl ProviderClient {
         match self.protocol {
             ProviderProtocol::OpenAi => "openai",
             ProviderProtocol::Anthropic => "anthropic",
+            ProviderProtocol::Ollama => "ollama",
         }
     }
 
@@ -335,6 +341,21 @@ impl ProviderClient {
                     }
                     return Err(message);
                 }
+            }
+            ProviderProtocol::Ollama => {
+                let completed = match tokio::time::timeout(
+                    timeout,
+                    self.send_ollama(messages, tools, cancel, on_delta, on_reasoning),
+                )
+                .await
+                {
+                    Ok(result) => result?,
+                    Err(_) => return Err(self.timeout_error()),
+                };
+                if completed.content.trim().is_empty() && completed.tool_calls.is_empty() {
+                    return Err(empty_response_error(self.protocol, &completed));
+                }
+                Ok(completed)
             }
         }
     }
@@ -506,6 +527,79 @@ impl ProviderClient {
                 .map_err(|error| format!("读取 LLM 响应失败: {}", describe_error_chain(&error)))?;
             anthropic::parse_non_stream(&text, &mut forward, &mut forward_reasoning)
         }
+    }
+
+    async fn send_ollama(
+        &self,
+        messages: &[ChatMessage],
+        tools: &[Value],
+        cancel: &AiCancel,
+        on_delta: &mut (dyn FnMut(&str) + Send),
+        on_reasoning: &mut (dyn FnMut(&str) + Send),
+    ) -> Result<ChatMessage, String> {
+        let body = ollama::build_request_body(&self.model, messages, tools, self.max_tokens);
+        let client = reqwest::Client::builder()
+            .connect_timeout(Duration::from_secs(15))
+            .build()
+            .map_err(|error| format!("创建 LLM HTTP 客户端失败: {error}"))?;
+        let response = self.send_http(&client, &body, &[], cancel).await?;
+        let status = response.status();
+        if !status.is_success() {
+            let text = response.text().await.unwrap_or_default();
+            return Err(ollama::status_error(&text, status.as_u16()));
+        }
+        let mut forward = |text: &str| on_delta(text);
+        let mut forward_reasoning = |text: &str| on_reasoning(text);
+        let content_type = response
+            .headers()
+            .get(CONTENT_TYPE)
+            .and_then(|value| value.to_str().ok())
+            .unwrap_or_default()
+            .to_lowercase();
+        if content_type.contains("application/json") {
+            let text = response
+                .text()
+                .await
+                .map_err(|error| format!("读取 LLM 响应失败: {}", describe_error_chain(&error)))?;
+            return ollama::parse_non_stream(&text, &mut forward, &mut forward_reasoning);
+        }
+        let mut stream = response.bytes_stream();
+        let mut buffer: Vec<u8> = Vec::new();
+        let mut accumulator = ollama::StreamAccumulator::default();
+        'stream: loop {
+            let next = tokio::select! {
+                _ = cancel.cancelled() => return Err(CANCELLED.to_owned()),
+                chunk = stream.next() => chunk,
+            };
+            let Some(chunk) = next else {
+                break;
+            };
+            let chunk = chunk
+                .map_err(|error| format!("读取 LLM 流失败: {}", describe_error_chain(&error)))?;
+            buffer.extend_from_slice(&chunk);
+            while let Some(index) = buffer.iter().position(|byte| *byte == b'\n') {
+                let raw_line: Vec<u8> = buffer.drain(..=index).collect();
+                let line = String::from_utf8_lossy(&raw_line);
+                if ollama::process_stream_line(
+                    line.trim_end_matches(['\r', '\n']),
+                    &mut accumulator,
+                    &mut forward,
+                    &mut forward_reasoning,
+                )? {
+                    break 'stream;
+                }
+            }
+        }
+        if !buffer.is_empty() {
+            let line = String::from_utf8_lossy(&buffer);
+            let _ = ollama::process_stream_line(
+                line.trim_end_matches(['\r', '\n']),
+                &mut accumulator,
+                &mut forward,
+                &mut forward_reasoning,
+            )?;
+        }
+        Ok(accumulator.finish())
     }
 
     async fn send_http(
@@ -874,6 +968,7 @@ pub fn empty_response_error(protocol: ProviderProtocol, message: &ChatMessage) -
     let protocol_label = match protocol {
         ProviderProtocol::OpenAi => "openai",
         ProviderProtocol::Anthropic => "anthropic",
+        ProviderProtocol::Ollama => "ollama",
     };
     format!(
         "模型未返回任何内容：{hint}。详情：protocol={protocol_label} finish_reason={finish} content_chars={content_chars} reasoning_chars={reasoning}。已记录到「AI 助手 → 排查日志」。"
@@ -905,6 +1000,110 @@ mod tests {
         };
         let error = empty_response_error(ProviderProtocol::OpenAi, &only_reasoning);
         assert!(error.contains("只返回了思考/推理内容"));
+    }
+
+    #[tokio::test]
+    async fn performs_ollama_native_streaming_tool_call() {
+        use std::sync::{Arc, Mutex};
+
+        use axum::Json;
+        use axum::extract::State;
+        use axum::response::IntoResponse;
+        use axum::routing::post;
+
+        #[derive(Clone)]
+        struct Captured(Arc<Mutex<Option<Value>>>);
+
+        async fn handler(
+            State(captured): State<Captured>,
+            Json(body): Json<Value>,
+        ) -> impl IntoResponse {
+            *captured
+                .0
+                .lock()
+                .unwrap_or_else(|poison| poison.into_inner()) = Some(body);
+            let ndjson = concat!(
+                "{\"message\":{\"role\":\"assistant\",\"content\":\"\",\"thinking\":\"分析\"},\"done\":false}\n",
+                "{\"message\":{\"role\":\"assistant\",\"content\":\"调用工具\"},\"done\":false}\n",
+                "{\"message\":{\"role\":\"assistant\",\"content\":\"\",\"tool_calls\":[{\"id\":\"call_abc\",\"function\":{\"index\":0,\"name\":\"ssh_list\",\"arguments\":{\"x\":1}}}]},\"done\":false}\n",
+                "{\"message\":{\"role\":\"assistant\",\"content\":\"\"},\"done\":true,\"done_reason\":\"stop\"}\n"
+            );
+            (
+                [(axum::http::header::CONTENT_TYPE, "application/x-ndjson")],
+                ndjson,
+            )
+        }
+
+        let captured = Captured(Arc::new(Mutex::new(None)));
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
+            .await
+            .expect("bind");
+        let port = listener.local_addr().expect("addr").port();
+        let app = axum::Router::new()
+            .route("/api/chat", post(handler))
+            .with_state(captured.clone());
+        let server = tokio::spawn(async move {
+            axum::serve(listener, app).await.expect("serve");
+        });
+
+        let config = AiProviderConfig {
+            protocol: "ollama".to_owned(),
+            base_url: format!("http://127.0.0.1:{port}"),
+            model: "qwen3.5:4b".to_owned(),
+            timeout_ms: 30_000,
+            max_tokens: Some(512),
+        };
+        let client = ProviderClient::from_config(&config, String::new()).expect("client");
+        let cancel = AiCancel::new();
+        let mut deltas = String::new();
+        let mut reasoning = String::new();
+        let reply = client
+            .complete(
+                &[ChatMessage::user("hi")],
+                &[json!({
+                    "type": "function",
+                    "function": { "name": "ssh_list", "description": "", "parameters": { "type": "object", "properties": {} } }
+                })],
+                &cancel,
+                &mut |text| deltas.push_str(text),
+                &mut |text| reasoning.push_str(text),
+            )
+            .await
+            .expect("complete");
+        assert_eq!(deltas, "调用工具");
+        assert_eq!(reasoning, "分析");
+        assert_eq!(reply.content, "调用工具");
+        assert_eq!(reply.tool_calls.len(), 1);
+        assert_eq!(reply.tool_calls[0].id, "call_abc");
+        assert_eq!(reply.tool_calls[0].name, "ssh_list");
+        assert_eq!(reply.tool_calls[0].arguments, "{\"x\":1}");
+        let body = captured
+            .0
+            .lock()
+            .unwrap_or_else(|poison| poison.into_inner())
+            .clone()
+            .expect("body");
+        assert_eq!(body["model"], "qwen3.5:4b");
+        assert_eq!(body["stream"], true);
+        assert_eq!(body["options"]["num_predict"], 512);
+        assert_eq!(body["tools"][0]["function"]["name"], "ssh_list");
+        server.abort();
+    }
+
+    #[test]
+    fn selects_protocol_and_normalizes_ollama_endpoint() {
+        let config = AiProviderConfig {
+            protocol: "ollama".to_owned(),
+            base_url: "http://127.0.0.1:11434".to_owned(),
+            model: "qwen2.5:7b".to_owned(),
+            timeout_ms: 120_000,
+            max_tokens: None,
+        };
+        let client = ProviderClient::from_config(&config, String::new()).expect("ollama");
+        assert_eq!(client.protocol, ProviderProtocol::Ollama);
+        assert_eq!(client.protocol_label(), "ollama");
+        assert_eq!(client.endpoint, "http://127.0.0.1:11434/api/chat");
+        assert_eq!(client.protocol_label(), "ollama");
     }
 
     #[test]

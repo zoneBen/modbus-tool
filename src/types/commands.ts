@@ -7,6 +7,7 @@ import type {
   AiConfig,
   AiConfigView,
   AiInventory,
+  AiOllamaModel,
   AiMcpHttpStatus,
   AiConversationDetail,
   AiConversationSummary,
@@ -388,6 +389,8 @@ export interface IpcApi {
   aiConfigGet(): Promise<AiConfigView>;
   aiConfigSave(config: AiConfig): Promise<AiConfigView>;
   aiInventorySync(inventory: AiInventory): Promise<void>;
+  aiOllamaModels(baseUrl?: string | null): Promise<AiOllamaModel[]>;
+  aiOllamaPullModel(model: string, baseUrl?: string | null): Promise<string>;
   aiMcpHttpStatus(): Promise<AiMcpHttpStatus>;
   aiTestConnection(provider?: AiProviderConfig | null, profileId?: string | null): Promise<string>;
   aiChatSend(request: AiChatRequest): Promise<AiChatStart>;

@@ -115,6 +115,7 @@ import type {
   AiConfig,
   AiConfigView,
   AiInventory,
+  AiOllamaModel,
   AiMcpHttpStatus,
   AiConversationDetail,
   AiConversationSummary,
@@ -404,6 +405,10 @@ function createTauriBridge(): IpcApi {
     aiConfigGet: () => invoke<AiConfigView>("ai_config_get"),
     aiConfigSave: (config: AiConfig) => invoke<AiConfigView>("ai_config_save", { config }),
     aiInventorySync: (inventory: AiInventory) => invoke<void>("ai_inventory_sync", { inventory }),
+    aiOllamaModels: (baseUrl?: string | null) =>
+      invoke<AiOllamaModel[]>("ai_ollama_models", { baseUrl: baseUrl ?? null }),
+    aiOllamaPullModel: (model: string, baseUrl?: string | null) =>
+      invoke<string>("ai_ollama_pull_model", { model, baseUrl: baseUrl ?? null }),
     aiMcpHttpStatus: () => invoke<AiMcpHttpStatus>("ai_mcp_http_status"),
     aiTestConnection: (provider?: AiProviderConfig | null, profileId?: string | null) =>
       invoke<string>("ai_test_connection", {

@@ -7,6 +7,7 @@ import type {
   AiConfig,
   AiConfigView,
   AiInventory,
+  AiOllamaModel,
   AiMcpHttpStatus,
   AiConversationDetail,
   AiConversationSummary,
@@ -3956,6 +3957,36 @@ connected
     return;
   }
 
+  async function aiOllamaModels(baseUrl?: string | null): Promise<AiOllamaModel[]> {
+    await demoWait(160);
+    const base = (baseUrl ?? demoAiConfig.provider.baseUrl).trim();
+    if (!base) throw new Error("请先填写 Ollama Base URL");
+    const now = new Date().toISOString();
+    return [
+      {
+        name: "qwen2.5:7b",
+        size: 4_680_000_000,
+        modifiedAt: now,
+        parameterSize: "7.6B",
+        quantizationLevel: "Q4_K_M",
+      },
+      {
+        name: "llama3.1:8b",
+        size: 4_920_000_000,
+        modifiedAt: now,
+        parameterSize: "8.0B",
+        quantizationLevel: "Q4_K_M",
+      },
+    ];
+  }
+
+  async function aiOllamaPullModel(model: string, _baseUrl?: string | null): Promise<string> {
+    await demoWait(600);
+    const name = model.trim();
+    if (!name) throw new Error("请先填写要拉取的模型名称");
+    return name;
+  }
+
   async function aiMcpHttpStatus(): Promise<AiMcpHttpStatus> {
     if (!demoAiConfig.mcpHttpEnabled) {
       return { running: false, port: null, urls: [], error: null };
@@ -4368,6 +4399,8 @@ connected
     aiConfigGet,
     aiConfigSave,
     aiInventorySync,
+    aiOllamaModels,
+    aiOllamaPullModel,
     aiMcpHttpStatus,
     aiTestConnection,
     aiChatSend,

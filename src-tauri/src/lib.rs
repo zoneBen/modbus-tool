@@ -379,6 +379,8 @@ pub fn run() {
             ai::ai_config_get,
             ai::ai_config_save,
             ai::ai_inventory_sync,
+            ai::ai_ollama_models,
+            ai::ai_ollama_pull_model,
             ai::ai_mcp_http_status,
             ai::ai_test_connection,
             ai::ai_chat_send,
