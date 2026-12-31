@@ -1,6 +1,65 @@
 # Modbus Tool
 
-对标 Modbus Poll 的轻量桌面调试工具：主站读写、从站模拟、原始报文监视、四类设备扫描、实时曲线、点位告警与独立网络助手。支持 RTU / ASCII / MBAP 三种帧格式与串口 / TCP / UDP 三种链路。
+**名为 Modbus Tool，实则是一套面向工业现场与运维工程师的全能桌面工具箱。**
+
+它不止能对标 Modbus Poll 完成主站读写、从站模拟、报文监视、设备扫描与实时曲线，还把 SSH 终端、任务自动化、数据库客户端、MQTT、网络助手、Web 文件服务、网络诊断、开发工具、AI 助手与 MCP 服务全部装进同一个应用——一套软件覆盖现场调试、远程运维、数据排障与自动化交付。支持 RTU / ASCII / MBAP 三种帧格式与串口 / TCP / UDP 三种链路。
+
+<p align="center">
+  <img src="docs/screenshots/workspace.png" alt="Modbus 主工作台：会话、寄存器表、实时曲线与报文监控" width="100%">
+</p>
+
+## 核心亮点
+
+- **Modbus 全能调试**：主站读写（FC01–04 / FC05 / FC06 / FC0F / FC10）、从站模拟器、四类设备扫描（从站 ID / 寄存器地址 / 波特率 / 局域网 IP·端口）、双向报文监控、原始调试终端、点位别名 / 缩放偏置 / 告警规则与 uPlot 实时曲线。
+- **不止 Modbus 的运维全家桶**：SSH 终端（带右键菜单与远程文件编辑器）、可视化任务自动化引擎（YAML 任务包、条件分支、Handlers、多主机并发与审计）、MySQL / SQLite 数据库客户端（建库、增删改行、结构对比、SQL 导入导出）、MQTT 多 Broker 客户端、TCP/UDP 网络助手、局域网 Web 文件服务。
+- **网络与开发工具**：ARP 扫描、批量 Ping、持续 Ping 延迟曲线、路由跟踪、DNS / HTTP / Telnet、SSL 证书与带宽测速；代码美化、YAML 校验、时间戳 / 进制 / Hash / Base64 / 正则 / JWT / Cron、文本编辑器与文件搜索。
+- **AI 助手 + MCP**：支持 OpenAI / Anthropic 兼容协议与本地 Ollama 原生；AI 可调用全部内置工具，写操作默认人工确认并写入 SQLite 审计；同一套工具注册表可通过 `--mcp` 或 HTTP MCP 服务暴露给外部客户端。
+- **数据本地化与易用界面**：配置自动持久化、全局配置一键导入导出、中英文双语、深浅主题切换、窗口与链路默认不自动启动；Rust + Tauri 2 + Vue 3 构建，同时提供在线 / 离线 WebView 安装包与绿色便携版。
+
+## 界面截图
+
+<table>
+  <tr>
+    <td width="50%"><img src="docs/screenshots/workspace.png" alt="Modbus 主工作台"></td>
+    <td width="50%"><img src="docs/screenshots/scan.png" alt="设备扫描"></td>
+  </tr>
+  <tr>
+    <td><b>Modbus 主工作台</b>：会话、寄存器表、趋势缩略图、报文监控与定义检查器同屏</td>
+    <td><b>设备扫描</b>：从站 ID、寄存器、波特率与 IP / 端口四类扫描，进度与结论实时呈现</td>
+  </tr>
+  <tr>
+    <td><img src="docs/screenshots/ssh.png" alt="SSH 终端与远程文件"></td>
+    <td><img src="docs/screenshots/automation.png" alt="任务自动化"></td>
+  </tr>
+  <tr>
+    <td><b>SSH 终端</b>：交互终端 + 远程文件面板，支持右键编辑、上传下载与多编码文本编辑</td>
+    <td><b>任务自动化</b>：任务库、项目主机、可视化模板制作器与按主机操作审计</td>
+  </tr>
+  <tr>
+    <td><img src="docs/screenshots/database.png" alt="数据库客户端"></td>
+    <td><img src="docs/screenshots/network.png" alt="网络助手"></td>
+  </tr>
+  <tr>
+    <td><b>数据库客户端</b>：MySQL / SQLite 连接、SQL 执行、建库与表数据编辑</td>
+    <td><b>网络助手</b>：TCP / UDP 服务端·客户端·中继并行会话，收发日志支持多编码</td>
+  </tr>
+  <tr>
+    <td><img src="docs/screenshots/ai.png" alt="AI 助手"></td>
+    <td><img src="docs/screenshots/dev-tools.png" alt="开发工具"></td>
+  </tr>
+  <tr>
+    <td><b>AI 助手</b>：流式对话、工具调用、思考过程、诊断报告与审计记录</td>
+    <td><b>开发工具</b>：代码美化、文本编辑器、YAML 校验、时间戳 / Hash / 正则 / JWT 等</td>
+  </tr>
+  <tr>
+    <td><img src="docs/screenshots/net-tools.png" alt="网络工具"></td>
+    <td><img src="docs/screenshots/mqtt.png" alt="MQTT 客户端"></td>
+  </tr>
+  <tr>
+    <td><b>网络工具</b>：ARP、Ping、持续 Ping 曲线、路由跟踪、DNS、HTTP、SSL 等</td>
+    <td><b>MQTT 客户端</b>：多 Broker 并行、订阅发布、QoS 0/1/2 与多编码日志</td>
+  </tr>
+</table>
 
 ## 已实现
 
@@ -60,3 +119,11 @@ Release 工作流（tag `v*`）会同时构建并上传到草稿 Release：
 - `*-online-webview.exe` / `*-online-webview.msi`：小体积安装包，使用系统 WebView2 Runtime
 - `*-offline-webview.exe` / `*-offline-webview.msi`：内置离线 WebView2 Runtime，适合无外网、LTSC 或工控机
 - `Modbus-Tool-v*-portable-x64.zip`：绿色便携版，解压后运行 `modbus-tool.exe`；依赖系统 WebView2 Runtime
+
+## 联系作者（微信）
+
+<p align="center">
+  <img src="public/wechat_qrcode.png" alt="微信二维码" width="220">
+</p>
+
+扫码添加微信，交流使用问题、反馈需求，或咨询软硬件全栈定制与国产信创适配服务。
