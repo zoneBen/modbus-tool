@@ -130,12 +130,10 @@ pub(super) fn printf(format: &str, args: &[Value]) -> String {
             }
         };
 
-        let signed = matches!(verb, 'd' | 'f' | 'e' | 'g' | 'o' | 'x' | 'X')
-            && plus
-            && !body.starts_with('-');
+        let signed = matches!(verb, 'd'..='g' | 'o' | 'x' | 'X') && plus && !body.starts_with('-');
         let body = if signed { format!("+{body}") } else { body };
         let body = if space
-            && matches!(verb, 'd' | 'f' | 'e' | 'g')
+            && matches!(verb, 'd'..='g')
             && !body.starts_with('-')
             && !body.starts_with('+')
         {
@@ -144,7 +142,7 @@ pub(super) fn printf(format: &str, args: &[Value]) -> String {
             body
         };
 
-        let numeric = matches!(verb, 'd' | 'f' | 'e' | 'g' | 'o' | 'x' | 'X');
+        let numeric = matches!(verb, 'd'..='g' | 'o' | 'x' | 'X');
         out.push_str(&pad(&body, width, minus, zero, numeric));
         i = j + verb.len_utf8();
     }

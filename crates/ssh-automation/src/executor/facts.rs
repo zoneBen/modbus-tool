@@ -107,12 +107,10 @@ async fn disk_usage(host: &dyn RemoteHost) -> (f64, f64, f64) {
     let percent = fields[4]
         .trim_end_matches('%')
         .parse::<f64>()
-        .unwrap_or_else(|_| {
-            if total > 0.0 {
-                used / total * 100.0
-            } else {
-                0.0
-            }
+        .unwrap_or(if total > 0.0 {
+            used / total * 100.0
+        } else {
+            0.0
         });
     (total, used, percent)
 }
